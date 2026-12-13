@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- **Scripts**: a script that calls functions this game does not have (Plutonium's bot functions, for example) is left out with a line in the log, instead of stopping the level (Zombies would not start)
+
 ## v0.22-alpha
 *December 2026*
 

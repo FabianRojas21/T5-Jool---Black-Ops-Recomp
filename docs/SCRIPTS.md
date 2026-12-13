@@ -192,11 +192,12 @@ The game log (**Report a problem** in **Settings > Help and about**, or **REPORT
 - `(main, init)` lists the entry points that were found. An empty list means the script has neither.
 - `getFunction: 2 of 3`: one of the functions does not exist in this level. That is normal for map-specific functions.
 - A mistake in a script stops the level from loading, with the file and line of the error in the log. Remove or fix the script and start again.
+- `[t5] script ... left out: it calls generatepath, botmovement...`: the script uses functions this game does not have (Plutonium's own, such as its bot functions, or functions from a file it forgot to `#include`). The level starts without that script.
 
 ## What does not work
 
 - **Compiled scripts** (`.gscbin`, or files compiled with gsc-tool): only source `.gsc` files are loaded.
-- Functions that use Plutonium's online services (accounts, cloud stats) and Plutonium-only functions not in the list above. If a script stops with `unknown function`, send the script and your logs so the function can be added.
+- Functions that use Plutonium's online services (accounts, cloud stats) and Plutonium-only functions not in the list above, such as the **bot functions** (`generatePath`, `botMovement`, `botAction`...): Plutonium bot scripts do not work. A script that calls them is left out (see above); send the script and your logs if you need a function added.
 - **Saves**: a save made with some scripts installed is meant to be loaded with the same scripts.
 - **Client scripts** (`.csc`) are not loaded from `scripts/`.
 

@@ -1,6 +1,9 @@
 // T5Jool: Plutonium T5 script compatibility. See t5_pluto.h.
 #include "t5_pluto.h"
+#include <clientscript/cscr_compiler.h>
 #include <clientscript/cscr_main.h>
+#include <database/db_registry.h>
+#include <zlib/zlib.h>
 #include <clientscript/cscr_variable.h>
 #include <clientscript/cscr_vm.h>
 #include <game_mp/g_scr_main_mp.h>
@@ -104,6 +107,125 @@ void ScanGetFunction(const std::string &text)
 
 // The script folders of this level, in the order Plutonium loads them: all modes, then the mode,
 // then the map.
+// GSC source without comments and strings (kept as spaces), lower case.
+std::string Code(const std::string &t)
+{
+    std::string o(t.size(), ' ');
+    for (size_t i = 0; i < t.size();) {
+        if (t.compare(i, 2, "//") == 0) {
+            while (i < t.size() && t[i] != '\n') ++i;
+        } else if (t.compare(i, 2, "/*") == 0) {
+            const size_t e = t.find("*/", i + 2);
+            i = e == std::string::npos ? t.size() : e + 2;
+        } else if (t[i] == '"') {
+            for (++i; i < t.size() && t[i] != '"'; ++i)
+                if (t[i] == '\\') ++i;
+            ++i;
+        } else {
+            o[i] = (char)tolower((unsigned char)t[i]);
+            ++i;
+        }
+    }
+    return o;
+}
+
+bool IdChar(char c) { return isalnum((unsigned char)c) || c == '_'; }
+
+// The text of an #include'd file: a loose script, or the game's own from the fastfiles.
+std::string IncludeText(std::string path)
+{
+    std::replace(path.begin(), path.end(), '\\', '/');
+    path += ".gsc";
+    const auto it = s_paths.find(Lower(path));
+    if (it != s_paths.end())
+        return ReadText(it->second);
+    if (DB_IsXAssetDefault(ASSET_TYPE_RAWFILE, path.c_str()))
+        return std::string();
+    const RawFile *raw = DB_FindXAssetHeader(ASSET_TYPE_RAWFILE, (char *)path.c_str(), false, 0).rawfile;
+    if (!raw || !raw->buffer || raw->len < 8)
+        return std::string();
+    // a .gsc in a fastfile is zlib-compressed: its size, the compressed size, the data (Scr_ReadFile_FastFile)
+    const unsigned int len = *(const unsigned int *)raw->buffer, inlen = *((const unsigned int *)raw->buffer + 1);
+    if (len == 0 || len > (64u << 20) || inlen > (unsigned)raw->len - 8)
+        return std::string();
+    std::string out(len, '\0');
+    uLongf outlen = len;
+    if (uncompress((Bytef *)&out[0], &outlen, (const Bytef *)raw->buffer + 8, inlen) != Z_OK)
+        return std::string();
+    out.resize(outlen);
+    return out;
+}
+
+// Functions defined at the top level of a GSC source (code from Code()).
+void Defined(const std::string &c, std::set<std::string> &out)
+{
+    int depth = 0;
+    for (size_t i = 0; i < c.size(); ++i) {
+        if (c[i] == '{') ++depth;
+        else if (c[i] == '}') --depth;
+        else if (depth == 0 && IdChar(c[i]) && (i == 0 || !IdChar(c[i - 1]))) {
+            size_t e = i;
+            while (e < c.size() && IdChar(c[e])) ++e;
+            size_t k = e;
+            while (k < c.size() && isspace((unsigned char)c[k])) ++k;
+            if (k < c.size() && c[k] == '(' && (i == 0 || c[i - 1] != '#'))
+                out.insert(c.substr(i, e - i));
+            i = e - 1;
+        }
+    }
+}
+
+// The plain calls in a loose script that nothing defines: not a builtin of this game, not in the file, not in
+// the files it #includes. Plutonium has builtins of its own (bots: generatepath, botmovement...); a script that
+// calls them stopped the whole level with "unknown function" (Zombies would not start). Such a script is left
+// out, with its missing names in the log.
+std::vector<std::string> Missing(const std::string &text)
+{
+    const std::string c = Code(text);
+    std::set<std::string> defined;
+    Defined(c, defined);
+    for (size_t at = c.find("#include"); at != std::string::npos; at = c.find("#include", at + 8)) {
+        size_t b = at + 8, e = c.find(';', b);
+        if (e == std::string::npos) break;
+        std::string inc = c.substr(b, e - b);
+        inc.erase(std::remove_if(inc.begin(), inc.end(), [](char ch) { return isspace((unsigned char)ch); }), inc.end());
+        Defined(Code(IncludeText(inc)), defined);
+    }
+    static const std::set<std::string> kWords = { "if", "while", "for", "foreach", "switch", "return", "wait",
+        "waittill", "waittillmatch", "waittillframeend", "notify", "endon", "thread", "childthread", "case", "else",
+        "in", "size", "using_animtree", "include", "breakpoint", "prof_begin", "prof_end" };
+    std::set<std::string> missing;
+    int depth = 0;
+    for (size_t i = 0; i < c.size(); ++i) {
+        if (c[i] == '{') { ++depth; continue; }
+        if (c[i] == '}') { --depth; continue; }
+        if (depth <= 0 || !IdChar(c[i]) || (i > 0 && IdChar(c[i - 1])))
+            continue;
+        size_t e = i;
+        while (e < c.size() && IdChar(c[e])) ++e;
+        size_t k = e;
+        while (k < c.size() && isspace((unsigned char)c[k])) ++k;
+        const std::string name = c.substr(i, e - i);
+        size_t p = i;
+        while (p > 0 && isspace((unsigned char)c[p - 1])) --p;
+        const bool qualified = p >= 2 && c[p - 1] == ':' && c[p - 2] == ':';
+        const bool field = p >= 1 && (c[p - 1] == '.' || c[p - 1] == '#' || c[p - 1] == '%');
+        if (k < c.size() && c[k] == '(' && !qualified && !field && !isdigit((unsigned char)name[0]) &&
+            !kWords.count(name) && !defined.count(name)) {
+            const char *n = name.c_str();
+            int type = 0;
+            if (!GetFunction(kInst, &n, &type)) {
+                n = name.c_str();
+                type = 0;
+                if (!GetMethod(kInst, &n, &type))
+                    missing.insert(name);
+            }
+        }
+        i = e - 1;
+    }
+    return std::vector<std::string>(missing.begin(), missing.end());
+}
+
 std::vector<std::string> Folders()
 {
     const std::string map = Lower(Dvar_GetString("mapname"));
@@ -276,7 +398,17 @@ void T5_Pluto_LoadScripts(int inst)
     }
 
     for (Script &s : s_scripts) {
-        ScanGetFunction(ReadText(s.path));
+        const std::string text = ReadText(s.path);
+        const std::vector<std::string> missing = Missing(text);
+        if (!missing.empty()) {
+            std::string list;
+            for (const std::string &m : missing)
+                list += (list.empty() ? "" : ", ") + m;
+            Com_PrintWarning(23, "[t5] script %s left out: it calls %s, which this game does not have (Plutonium's "
+                                 "own functions, or a missing #include)\n", s.path.c_str(), list.c_str());
+            continue;
+        }
+        ScanGetFunction(text);
         s.main = GScr_LoadScriptAndLabel(kInst, s.name.c_str(), "main", 0);
         s.init = GScr_LoadScriptAndLabel(kInst, s.name.c_str(), "init", 0);
         Com_Printf(23, "[t5] script %s (%s%s)\n", s.path.c_str(), s.main ? "main" : "", s.init ? (s.main ? ", init" : "init") : "");

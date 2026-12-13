@@ -317,6 +317,23 @@ void GScr_DisableDetourOnce()
         s_skipOnce.insert(pos);
 }
 
+} // namespace
+
+// The function whose code holds pos ("file::name"), or 0: script errors and getCallStack, without the debug
+// line tables (they exist only with developer).
+const char *T5_Pluto_FunctionAt(const char *pos)
+{
+    const char *best = nullptr;
+    const std::string *name = nullptr;
+    for (const auto &f : s_funcNames)
+        if (f.first <= pos && (!best || f.first > best)) {
+            best = f.first;
+            name = &f.second;
+        }
+    return name ? name->c_str() : nullptr;
+}
+
+namespace {
 // getDetour( original ): the function replaceFunc put in its place, or undefined.
 void GScr_GetDetour()
 {
@@ -346,13 +363,7 @@ void GScr_GetFunctionName()
         Scr_AddUndefined(kInst);
         return;
     }
-    char *file = nullptr;
-    int line = 0;
-    Scr_GetFileAndLine(kInst, pos, &file, &line);
-    std::string f = file ? file : "";
-    if (f.size() > 4 && Lower(f.substr(f.size() - 4)) == ".gsc")
-        f.resize(f.size() - 4);
-    Scr_AddString((f + "::" + it->second).c_str(), kInst);
+    Scr_AddString(it->second.c_str(), kInst);
 }
 
 void GScr_IsDedicated()
@@ -479,13 +490,16 @@ void T5_Pluto_ScriptsLoaded(int inst)
             const unsigned funcs = FindObject(kInst, f);
             if (!funcs)
                 continue;
+            const unsigned fileStr = GetVariableName(kInst, f);   // a string id (Scr_CreateCanonicalFilename)
+            const char *fileName = fileStr && fileStr < 0x10000 ? SL_ConvertToString(fileStr, kInst) : nullptr;
+            const std::string prefix = std::string(fileName ? fileName : "?") + "::";
             for (unsigned fn = FindFirstSibling(kInst, funcs); fn; fn = FindNextSibling(kInst, fn)) {
                 const unsigned name = GetVariableName(kInst, fn);
                 if (!name || name >= 0x10000)
                     continue;
                 const VariableValue v = Scr_EvalVariable(kInst, fn);
                 if ((v.type == VAR_CODEPOS || v.type == VAR_DEVELOPER_CODEPOS) && Scr_IsInOpcodeMemory(kInst, v.u.codePosValue))
-                    s_funcNames[v.u.codePosValue] = SL_ConvertToString(name, kInst);
+                    s_funcNames[v.u.codePosValue] = prefix + SL_ConvertToString(name, kInst);
             }
         }
     }

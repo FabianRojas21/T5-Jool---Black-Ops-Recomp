@@ -2043,10 +2043,9 @@ void __cdecl RuntimeError(
         if (t5Reported < 40)
         {
             ++t5Reported;
-            char *t5File = nullptr;
-            int t5Line = 0;
-            Scr_GetFileAndLine(inst, codePos, &t5File, &t5Line);
-            Com_Printf(23, "[t5] script error, thread stopped: %s (%s, line %d)\n", msg ? msg : "?", t5File ? t5File : "?", t5Line);
+            // no file and line here: those tables exist only with developer (reading them crashed)
+            const char *t5Func = inst == SCRIPTINSTANCE_SERVER ? T5_Pluto_FunctionAt(codePos) : nullptr;
+            Com_Printf(23, "[t5] script error, thread stopped: %s (in %s)\n", msg ? msg : "?", t5Func ? t5Func : "?");
         }
     }
     if (gScrVarPub[inst].developer)

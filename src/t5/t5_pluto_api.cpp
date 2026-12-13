@@ -768,10 +768,8 @@ void ScrGetCallStack()
         const char *pos = vm.function_frame_start[i].fs.pos;
         if (!pos || !Scr_IsInOpcodeMemory(kInst, pos))
             continue;
-        char *file = nullptr;
-        int line = 0;
-        Scr_GetFileAndLine(kInst, pos, &file, &line);
-        Scr_AddString(va("%s:%d", file ? file : "?", line), kInst);
+        const char *fn = T5_Pluto_FunctionAt(pos);
+        Scr_AddString(fn ? fn : "?", kInst);
         Scr_AddArray(kInst);
     }
 }
@@ -1504,4 +1502,9 @@ void T5_Pluto_Frame()
         if (g_entities[e.client].client)
             notify(Scr_GetEntityId(kInst, e.client, 0, 0), e.notify.c_str(), e.args, nullptr, 0);
     }
+}
+
+const char *T5_Pluto_CanonicalName(unsigned int canonical)
+{
+    return CanonicalName(canonical);
 }

@@ -39,6 +39,11 @@ void T5_Pluto_PlayerCmd(int clientNum, const usercmd_s *cmd);
 // G_RunFrame: the notifies gathered since the last frame (dvar_changed, get_client_dvar_response, commands).
 void T5_Pluto_Frame();
 
+// Script errors, getCallStack: "file::function" holding a code position, or 0.
+const char *T5_Pluto_FunctionAt(const char *pos);
+// A canonical string (script object field and file names) as text, or 0.
+const char *T5_Pluto_CanonicalName(unsigned int canonical);
+
 // The VM, on a builtin call while a script replaced some (replaceBuiltinFunction / Method): the replacement,
 // or the builtin itself.
 extern int g_t5PlutoBuiltinReplaced;

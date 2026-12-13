@@ -2,6 +2,7 @@
 #ifdef KISAK_SP
 #include "g_checkpoint_sp.h"
 #endif
+#include <vector>
 #include <t5/t5_stats.h>
 #endif
 #include "actor_mp.h"
@@ -4246,12 +4247,13 @@ void __fastcall Actor_HandleInvalidPath(actor_s *self)
     if ( G_CheckpointRestoreLevelTime_SP() >= 0 )
     {
         static int s_loggedFor[MAX_GENTITIES];
-        static int s_restore = -1;
-        if ( s_restore != G_CheckpointRestoreLevelTime_SP() )
+        static int s_restore = -1, s_lastTime = 0;
+        if ( s_restore != G_CheckpointRestoreLevelTime_SP() || level.time < s_lastTime )   // a new restore, or the level restarted
         {
             s_restore = G_CheckpointRestoreLevelTime_SP();
             memset(s_loggedFor, 0, sizeof(s_loggedFor));
         }
+        s_lastTime = level.time;
         const int num = self->ent->s.number;
         if ( num >= 0 && num < MAX_GENTITIES && ++s_loggedFor[num] == 4 )
         {
@@ -4265,6 +4267,55 @@ void __fastcall Actor_HandleInvalidPath(actor_s *self)
                         ++cut;
                 }
             const pathnode_t *goal = self->codeGoal.node;
+            // Can the goal node be reached from the nearest one: over open links only, and over every link
+            // (cut ones too)? Reachable only with the cut links means a link the restore left disconnected.
+            auto reach = [&](bool all, int *cutOnRoute) -> int {
+                const int count = (int)g_path.actualNodeCount;
+                if ( !nearest || !goal || count <= 0 )
+                    return -1;
+                std::vector<int> from(count, -2);
+                std::vector<int> queue;
+                const int start = (int)Path_ConvertNodeToIndex(nearest), end = (int)Path_ConvertNodeToIndex(goal);
+                queue.push_back(start);
+                from[start] = -1;
+                for ( size_t q = 0; q < queue.size(); ++q )
+                {
+                    const pathnode_t *n = Path_ConvertIndexToNode(queue[q]);
+                    const int linkCount = all ? n->constant.totalLinkCount : n->dynamic.wLinkCount;
+                    for ( int i = 0; i < linkCount; ++i )
+                    {
+                        const int to = n->constant.Links[i].nodeNum;
+                        if ( to >= 0 && to < count && from[to] == -2 )
+                        {
+                            from[to] = queue[q];
+                            queue.push_back(to);
+                        }
+                    }
+                }
+                if ( from[end] == -2 )
+                    return 0;
+                if ( cutOnRoute )
+                {
+                    *cutOnRoute = 0;
+                    for ( int at = end; from[at] >= 0; at = from[at] )
+                    {
+                        const pathnode_t *n = Path_ConvertIndexToNode(from[at]);
+                        for ( int i = 0; i < n->constant.totalLinkCount; ++i )
+                            if ( n->constant.Links[i].nodeNum == at && n->constant.Links[i].disconnectCount )
+                            {
+                                ++*cutOnRoute;
+                                Com_Printf(15, "CHECKPOINT_AI_PATH cut link %d -> %d: %d disconnects (open links %d of %d)\n",
+                                           from[at], at, (int)n->constant.Links[i].disconnectCount,
+                                           (int)n->dynamic.wLinkCount, (int)n->constant.totalLinkCount);
+                            }
+                    }
+                }
+                return 1;
+            };
+            int cutOnRoute = 0;
+            const int openReach = reach(false, nullptr), allReach = reach(true, &cutOnRoute);
+            Com_Printf(15, "CHECKPOINT_AI_PATH {\"entity\":%d,\"reachable_open\":%d,\"reachable_all\":%d,\"cut_on_route\":%d}\n",
+                       self->ent->s.number, openReach, allReach, cutOnRoute);
             Com_Printf(15,
                 "CHECKPOINT_AI_PATH {\"entity\":%d,\"team\":%d,\"origin\":[%.1f,%.1f,%.1f],\"goal\":[%.1f,%.1f,%.1f],"
                 "\"radius\":%.1f,\"goal_node\":%d,\"nearest\":%d,\"nearest_owner\":%d,\"links\":%d,\"cut\":%d,"

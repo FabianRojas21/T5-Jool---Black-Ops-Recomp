@@ -128,15 +128,16 @@ static void __cdecl NxFlashDefVisit(XAssetHeader header, void *data)
     }
     if (!I_stricmp(def->name, "mrt"))
         pick->exact = (GfxLightDef *)def;
-    else if (!pick->flash && strstr(def->name, "flash"))
+    else if (!I_stricmp(def->name, "white_light"))
         pick->flash = (GfxLightDef *)def;
 }
 
 void __cdecl R_InitFlashLightDef_SP()
 {
-    // The flashlight's light def ("mrt" in the PC build) is not in every zone: Project Nova has none, so the
-    // TT-33 flashlight got the default def and lit nothing inside the ship. Fall back to a flashlight def that
-    // is loaded, then to the dynamic light's own, instead of asking the database for one that is missing.
+    // The flashlight's light def ("mrt" in the PC build) is not in every zone: Project Nova has none. Fall back
+    // to the plain white cookie, then to the dynamic light's own, instead of asking the database for one that is
+    // missing. Not to another "flash" def: Project Nova's flash_grate projects a grate, and the flashlight came
+    // out as stripes.
     NxFlashDefPick pick = {};
     DB_EnumXAssets(ASSET_TYPE_LIGHT_DEF, NxFlashDefVisit, &pick, false);
     GfxLightDef *def = pick.exact ? pick.exact : pick.flash ? pick.flash : rgp.dlightDef;

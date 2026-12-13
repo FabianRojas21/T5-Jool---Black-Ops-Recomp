@@ -2045,7 +2045,7 @@ void __cdecl RuntimeError(
             ++t5Reported;
             // no file and line here: those tables exist only with developer (reading them crashed)
             const char *t5Func = inst == SCRIPTINSTANCE_SERVER ? T5_Pluto_FunctionAt(codePos) : nullptr;
-            Com_Printf(23, "[t5] script error, thread stopped: %s (in %s)\n", msg ? msg : "?", t5Func ? t5Func : "?");
+            Com_Printf(23, "[t5] script error: %s (in %s)\n", msg ? msg : "?", t5Func ? t5Func : "?");
         }
     }
     if (gScrVarPub[inst].developer)

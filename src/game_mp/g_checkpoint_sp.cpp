@@ -72,6 +72,7 @@ void ManualLoadCheckpoint_SP();
 // native owners are rebuilt from the catalog, native script ids from the restored VM.
 bool diskResumeArmed=false;   // RESUME GAME asked for the disk checkpoint of the next map
 bool diskRestorePending=false;
+int restoreLevelTime=-1;   // level.time of the last restore, -1 before any
 unsigned diskRestoreReadyAt=0;
 std::vector<std::pair<std::uint32_t,std::string>> diskWeapons;   // registration order of the disk checkpoint
 std::vector<std::pair<std::uint32_t,std::string>> diskTables;    // and its asset index tables
@@ -290,7 +291,7 @@ void G_CheckpointInit_SP(){
         }
     }
     started=static_cast<unsigned int>(level.time);captures=0;gameplayReady=false;probeImage.clear();store.Reset();resources=checkpoint::Resources{};
-    diskRestorePending=false;diskRestoreReadyAt=0;
+    diskRestorePending=false;diskRestoreReadyAt=0;restoreLevelTime=-1;
     if(CampaignLevel_SP()&&enabled->current.enabled){
         const bool resume=diskResumeArmed;diskResumeArmed=false;
         if(resume&&LoadDiskCheckpoint_SP())diskRestorePending=true;
@@ -308,6 +309,11 @@ int G_CheckpointRequest_SP(const char* name,bool commit){
 bool G_CheckpointCommit_SP(int id){
     if(id==committedId&&id>0)return true;
     if(requestPending&&id==requestedId){commitRequested=true;return true;}
+    // T5Jool: a checkpoint is captured while its save is still in progress, so the level's script commits it a
+    // few seconds after a restore, under the number it had in the session that saved it. Loaded from disk, it
+    // has a new number here: that commit is the restored checkpoint's own, already committed.
+    if(id>0&&id!=preparedId&&!requestPending&&committedId>0&&restoreLevelTime>=0&&level.time-restoreLevelTime<15000){
+        Com_Printf(15,"CHECKPOINT_SAVE {\"stage\":\"restored_commit\",\"id\":%i,\"as\":%i}\n",id,committedId);return true;}
     if(id<=0||id!=preparedId)return false;
     std::string error;if(!store.Commit(error,checkpoint::verifyRoundTrip))return false;
     if(!committedImage.empty()&&committedId!=id){fallbackImage=std::move(committedImage);fallbackResources=std::move(committedResources);fallbackId=committedId;std::memcpy(fallbackOrigin,committedOrigin,sizeof(fallbackOrigin));}
@@ -489,7 +495,7 @@ void RestoreCheckpointMain_SP(){
     if(!applied){Com_Printf(15,"CHECKPOINT_RESTORE_ERROR apply: %s\n",error.c_str());Cbuf_AddText(0,"quit\n");return;}
     if(!diskDvars.empty()){int set=0;for(const auto& d:diskDvars)if(const dvar_s* dv=Dvar_FindVar(d.first.c_str());dv&&(dv->flags&0x1000)){
             Dvar_SetFromStringByNameFromSource(d.first.c_str(),const_cast<char*>(d.second.c_str()),DVAR_SOURCE_SCRIPT,0);++set;}
-        Com_Printf(15,"CHECKPOINT_DISK {\"stage\":\"dvars\",\"set\":%i}\n",set);diskDvars.clear();}loadedWallTime=static_cast<unsigned>(Sys_Milliseconds());if(test)restoredAt=static_cast<unsigned>(level.time);
+        Com_Printf(15,"CHECKPOINT_DISK {\"stage\":\"dvars\",\"set\":%i}\n",set);diskDvars.clear();}loadedWallTime=static_cast<unsigned>(Sys_Milliseconds());restoreLevelTime=level.time;if(test)restoredAt=static_cast<unsigned>(level.time);
     // Retail SP 0x0046BE71: the level's save-restored callbacks run on the world entity once
     // the game is back, so missions can re-apply what the save does not hold (client dvars,
     // extra cameras, vision sets).

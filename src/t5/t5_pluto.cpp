@@ -1,7 +1,11 @@
 // T5Jool: Plutonium T5 script compatibility. See t5_pluto.h.
 #include "t5_pluto.h"
 #include <clientscript/cscr_compiler.h>
+#include <clientscript/cscr_animtree.h>
+#include <clientscript/cscr_compiler.h>
 #include <clientscript/cscr_main.h>
+#include <clientscript/cscr_parser.h>
+#include <clientscript/cscr_stringlist.h>
 #include <database/db_registry.h>
 #include <zlib/zlib.h>
 #include <clientscript/cscr_variable.h>
@@ -38,6 +42,7 @@ std::set<std::string> s_wanted;                      // "maps/_utility::name" na
 std::unordered_map<std::string, int> s_handles;      // the same keys, resolved
 std::unordered_map<const char *, const char *> s_detours;
 std::unordered_set<const char *> s_skipOnce;
+std::unordered_map<const char *, std::string> s_funcNames;   // code position -> function name, for getFunctionName
 
 std::string Lower(std::string s)
 {
@@ -309,6 +314,44 @@ void GScr_DisableDetourOnce()
         s_skipOnce.insert(pos);
 }
 
+// getDetour( original ): the function replaceFunc put in its place, or undefined.
+void GScr_GetDetour()
+{
+    const char *pos = FuncPos(0);
+    const auto it = pos ? s_detours.find(pos) : s_detours.end();
+    if (it == s_detours.end())
+        Scr_AddUndefined(kInst);
+    else
+        AddFunc(it->second);
+}
+
+// removeDetour( original ): calls of original run it again.
+void GScr_RemoveDetour()
+{
+    const char *pos = FuncPos(0);
+    if (!pos || !s_detours.erase(pos))
+        Scr_Error("function not replaced", false);
+    g_t5PlutoDetours = (int)s_detours.size();
+}
+
+// getFunctionName( func ): "file::name", or undefined.
+void GScr_GetFunctionName()
+{
+    const char *pos = FuncPos(0);
+    const auto it = pos ? s_funcNames.find(pos) : s_funcNames.end();
+    if (it == s_funcNames.end()) {
+        Scr_AddUndefined(kInst);
+        return;
+    }
+    char *file = nullptr;
+    int line = 0;
+    Scr_GetFileAndLine(kInst, pos, &file, &line);
+    std::string f = file ? file : "";
+    if (f.size() > 4 && Lower(f.substr(f.size() - 4)) == ".gsc")
+        f.resize(f.size() - 4);
+    Scr_AddString((f + "::" + it->second).c_str(), kInst);
+}
+
 void GScr_IsDedicated()
 {
     Scr_AddBool(Dvar_GetInt("dedicated") != 0, kInst);
@@ -354,7 +397,13 @@ void (*T5_Pluto_GetFunction(const char *name))()
         return GScr_DisableDetourOnce;
     if (!strcmp(name, "isdedicated"))
         return GScr_IsDedicated;
-    return 0;
+    if (!strcmp(name, "getdetour"))
+        return GScr_GetDetour;
+    if (!strcmp(name, "removedetour"))
+        return GScr_RemoveDetour;
+    if (!strcmp(name, "getfunctionname"))
+        return GScr_GetFunctionName;
+    return T5_Pluto_ApiFunction(name);
 }
 
 void T5_Pluto_LoadScripts(int inst)
@@ -368,6 +417,7 @@ void T5_Pluto_LoadScripts(int inst)
     s_detours.clear();
     s_skipOnce.clear();
     g_t5PlutoDetours = 0;
+    T5_Pluto_ApiReset();
     if (getenv("T5_NO_SCRIPTS"))
         return;
 
@@ -417,7 +467,26 @@ void T5_Pluto_LoadScripts(int inst)
 
 void T5_Pluto_ScriptsLoaded(int inst)
 {
-    if (inst != kInst || s_wanted.empty())
+    if (inst != kInst)
+        return;
+    // every function of every script of this level, by code position (getFunctionName)
+    s_funcNames.clear();
+    if (const unsigned files = gScrCompilePub[kInst].scriptsPos) {
+        for (unsigned f = FindFirstSibling(kInst, files); f; f = FindNextSibling(kInst, f)) {
+            const unsigned funcs = FindObject(kInst, f);
+            if (!funcs)
+                continue;
+            for (unsigned fn = FindFirstSibling(kInst, funcs); fn; fn = FindNextSibling(kInst, fn)) {
+                const unsigned name = GetVariableName(kInst, fn);
+                if (!name || name >= 0x10000)
+                    continue;
+                const VariableValue v = Scr_EvalVariable(kInst, fn);
+                if ((v.type == VAR_CODEPOS || v.type == VAR_DEVELOPER_CODEPOS) && Scr_IsInOpcodeMemory(kInst, v.u.codePosValue))
+                    s_funcNames[v.u.codePosValue] = SL_ConvertToString(name, kInst);
+            }
+        }
+    }
+    if (s_wanted.empty())
         return;
     int found = 0;
     for (const std::string &key : s_wanted) {

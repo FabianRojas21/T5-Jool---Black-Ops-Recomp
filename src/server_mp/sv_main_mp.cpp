@@ -44,6 +44,7 @@
 #include <clientscript/cscr_vm.h>
 #include <setjmp.h>
 #include <win32/win_steam.h>
+#include <t5/t5_pluto.h>
 
 serverStatic_t svs;
 serverStaticHeader_t svsHeader;
@@ -1233,7 +1234,17 @@ void __cdecl SV_UpdateBots()
     {
         if ( bot->header.state != CS_FREE && bot->header.state != CS_RECONNECTING && bot->bIsTestClient && !bot->bIsDemoClient )
         {
+#ifdef KISAK_SP
+            // T5Jool: no multiplayer bot AI in the campaign and Zombies: a bot stands still until a script
+            // drives it (Plutonium's botMovement & co)
+            memcpy(&botcmd, &bot->lastUsercmd, sizeof(botcmd));
+            botcmd.button_bits.array[0] = botcmd.button_bits.array[1] = 0;
+            botcmd.forwardmove = botcmd.rightmove = 0;
+            botcmd.serverTime = svs.time;
+#else
             SV_BotThink(bot, &botcmd);
+#endif
+            T5_Pluto_BotCmd(i, &botcmd);
             SV_ClientThink(bot, &botcmd);
         }
         ++i;

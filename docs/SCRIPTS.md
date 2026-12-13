@@ -66,6 +66,24 @@ These functions come from Plutonium and are provided by T5Jool:
 | `replaceFunc( old, new [, priority] )` | From now on, every call of `old` runs `new` instead, wherever it comes from. `priority` is accepted and ignored |
 | `disableDetourOnce( func )` | The next call of `func` runs the original function, not its replacement. Use it inside a replacement to call the original |
 | `isDedicated()` | `true` on a dedicated server |
+| `getDetour( func )`, `removeDetour( func )` | The replacement `replaceFunc` put in place of `func`, or `undefined`; stop replacing it |
+| `getFunctionName( func )` | `"file::name"` of a function pointer |
+
+The rest of Plutonium T5's functions work as on Plutonium (see its [script reference](https://plutonium.pw/docs/game-features/scripting/)):
+
+| Group | Functions and methods |
+|---|---|
+| Bots | `addTestClient()`, `isBot()`, `botMovement()`, `botAngles()`, `botAction()`, `botStop()`, `botMeleeParams()`, `botRemoteAngles()`, and `botMovementOverride()`, `botButtonOverride()`, `botAimOverride()`, `botWeaponOverride()`, `botMeleeParamsOverride()`, `botRemoteAnglesOverride()`, `botMantleOverride()`, `botClearOverride()` |
+| Pathfinding | `generatePath()`, `setIgnoredLinks()`, `getNodeByNumber()`, and on path nodes `getNodeNumber()`, `getLinkedNodes()` |
+| Builtins | `replaceBuiltinFunction()`, `replaceBuiltinMethod()`, `invokeBuiltin()`, `builtinFunctionExists()`, `builtinMethodExists()` |
+| Values and fields | `typeOf()`, `getStructKeys()`, `structGet()`, `structRemove()`, and on entities `getField()`, `setField()`, `getFieldKeys()` |
+| Dvars | `enableDvarChangedNotify()`, `disableDvarChangedNotify()`, `disableAllDvarChangedNotify()` (level `dvar_changed` event; also as player methods), `getClientDvar()` (player `get_client_dvar_response` event) |
+| Players | `notifyOnPlayerCommand()`, the level `say` event, `getShortVersion()`, `getReportedMaxFps()` |
+| Files | `fs_fopen()`, `fs_fclose()`, `fs_fcloseall()`, `fs_read()`, `fs_readline()`, `fs_write()`, `fs_writeline()`, `fs_seek()`, `fs_getseek()`, `fs_length()`, `fs_testfile()`, `fs_remove()`, `fs_listfiles()`: files under `scriptdata/` in `T5Jool/home/raw/` (or the active mod's folder); `scr_allowFileIo 0` turns them off |
+| Random | `registerRandomSystem()`, `randomIntSystem()`, `randomIntRangeSystem()`, `randomFloatSystem()`, `randomFloatRangeSystem()`, `randomSystemCurrent()`, `randomSystemInitial()`, `randomSystemExists()`, `randomSystems()` |
+| Other | `getCallStack()`, `getIdentifier()`, `cmdExec()`, `say()`; `cylinder()`, `playRumbleOnPosition()`, `playRumbleLoopOnPosition()`, `stopAllRumbles()` do nothing |
+
+In the campaign and Zombies a bot stands still until a script drives it with `botMovement()` & co, as on Plutonium.
 
 Everything else is the standard Black Ops scripting language. The game's own functions (`iPrintLnBold`, `setDvar`, `getPlayers`, `waittill` and so on) work as on PC.
 

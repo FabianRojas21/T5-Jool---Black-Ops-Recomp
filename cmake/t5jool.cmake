@@ -68,6 +68,7 @@ list(APPEND T5_SOURCES
     "${T5_DIR}/t5_platform.cpp"
     "${T5_DIR}/t5_modmenu.cpp"
     "${T5_DIR}/t5_pluto.cpp"
+    "${T5_DIR}/t5_pluto_api.cpp"
     "${T5_DIR}/t5_camo.cpp"
     "${T5_DIR}/sdl/t5_user32.cpp"
     "${T5_DIR}/sdl/t5_xinput.cpp"

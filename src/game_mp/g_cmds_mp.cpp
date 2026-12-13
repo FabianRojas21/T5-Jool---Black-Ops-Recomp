@@ -20,6 +20,7 @@
 #include "g_misc_mp.h"
 #include <clientscript/cscr_vm.h>
 #include <game/actor_fields.h>
+#include <t5/t5_pluto.h>
 #ifdef KISAK_SP
 #include "g_scr_main_mp.h"               // g_scr_data.menumessage, for Cmd_MenuLevelMessage_f
 #include <openblops_directory/directory_engine.h>
@@ -1475,6 +1476,7 @@ void __cdecl ClientCommand(int clientNum)
     ent = &g_entities[clientNum];
     if ( ent->client )
     {
+        T5_Pluto_ClientCommand(clientNum);   // T5Jool: notifyOnPlayerCommand and the "say" event
         SV_Cmd_ArgvBuffer(0, cmd, 1024);
         if ( I_stricmp(cmd, "say") )
         {

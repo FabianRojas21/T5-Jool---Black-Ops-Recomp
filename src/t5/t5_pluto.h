@@ -18,6 +18,31 @@ const char *T5_Pluto_ScriptPath(const char *extFilename);
 // Scr_GetFunction: Plutonium's builtins, or 0.
 void (*T5_Pluto_GetFunction(const char *name))();
 
+// t5_pluto_api.cpp: the rest of Plutonium's builtins (bots, pathfinding...), or 0.
+void (*T5_Pluto_ApiFunction(const char *name))();
+struct scr_entref_t;
+void (*T5_Pluto_ApiMethod(const char *name))(scr_entref_t);
+// SV_AddTestClient: a new bot starts under the bot AI, with no script control.
+void T5_Pluto_BotConnect(int clientNum);
+// SV_UpdateBots: the usercmd a bot plays this frame, as its script controls set it.
+struct usercmd_s;
+void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd);
+
+// T5_Pluto_LoadScripts: what the previous scripts set up (replacements, watches, files...) goes.
+void T5_Pluto_ApiReset();
+// ClientCommand: a player's console command, for notifyOnPlayerCommand and the level "say" event.
+void T5_Pluto_ClientCommand(int clientNum);
+// SV_ClientThink: a player's buttons and movement, for notifyOnPlayerCommand.
+void T5_Pluto_PlayerCmd(int clientNum, const usercmd_s *cmd);
+// G_RunFrame: the notifies gathered since the last frame (dvar_changed, get_client_dvar_response, commands).
+void T5_Pluto_Frame();
+
+// The VM, on a builtin call while a script replaced some (replaceBuiltinFunction / Method): the replacement,
+// or the builtin itself.
+extern int g_t5PlutoBuiltinReplaced;
+void T5_Pluto_CallBuiltin(const void *fn);
+void T5_Pluto_CallBuiltinMethod(const void *fn, scr_entref_t entref);
+
 // The VM, on every script call: the function replaceFunc put in place of pos, or pos itself.
 extern int g_t5PlutoDetours;
 const char *T5_Pluto_Detour(const char *pos);

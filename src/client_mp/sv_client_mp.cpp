@@ -51,6 +51,7 @@
 #include <game_mp/g_active_mp.h>
 #include <universal/base64.h>
 #include <win32/win_steam.h>
+#include <t5/t5_pluto.h>
 
 struct ucmd_t // sizeof=0xC
 {                                       // XREF: .data:ucmds/r
@@ -2916,6 +2917,7 @@ void __cdecl SV_ClientThink(client_t *cl, usercmd_s *cmd)
         return;
     }
     memcpy(&cl->lastUsercmd, cmd, sizeof(cl->lastUsercmd));
+    T5_Pluto_PlayerCmd((int)(cl - svs.clients), cmd);   // T5Jool: notifyOnPlayerCommand
     if ( cl->header.state == CS_ACTIVE )
     {
         G_SetLastServerTime(cl - svs.clients, cmd->serverTime);
@@ -3600,6 +3602,7 @@ gentity_s *__cdecl SV_AddTestClient()
         else
         {
             dropb->bIsTestClient = 1;
+            T5_Pluto_BotConnect(i);
             Com_Printf(
                 15,
                 "SV_SendClientGameState() for %s file %s line %i\n",

@@ -3760,6 +3760,7 @@ void    G_RunFrame(int levelTime)
 #ifdef T5_POSIX
     T5_StatsServerFrame(levelTime);   // T5Jool: play time and best Zombies round (t5_stats.cpp)
 #endif
+    T5_Pluto_Frame();   // T5Jool: Plutonium script events (dvar_changed, player commands...)
     int Time; // eax
     int v3; // eax
     trigger_info_t *v4; // eax

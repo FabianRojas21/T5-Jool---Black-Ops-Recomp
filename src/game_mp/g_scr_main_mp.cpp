@@ -23298,6 +23298,8 @@ void (__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_
         return method;
 
     method = BuiltIn_GetMethod(pName, type);
+    if (!method)
+        method = T5_Pluto_ApiMethod(*pName);   // T5Jool: Plutonium's bot and pathnode methods
 
     return method;
 }

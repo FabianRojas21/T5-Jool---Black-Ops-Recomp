@@ -407,6 +407,21 @@ def parse_resolution(value):
     return width, height
 
 
+def running_game_processes():
+    found = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(proc / "exe")
+        except OSError:
+            continue
+        name = Path(exe.removesuffix(" (deleted)")).name
+        if name in {"T5Jool", "T5Jool-MP"}:
+            found.append((name, int(proc.name)))
+    return found
+
+
 def recommend_benchmark_result(results):
     eligible = []
     for result in results:
@@ -1111,13 +1126,9 @@ class T5JoolLauncher:
 
         monitor = X11DamageMonitor()
         try:
-            existing_games = [
-                (pid, title)
-                for _window, pid, title in monitor.windows()
-                if "t5jool" in title.lower()
-            ]
+            existing_games = running_game_processes()
             if existing_games:
-                details = ", ".join(f"{title} (PID {pid})" for pid, title in existing_games)
+                details = ", ".join(f"{name} (PID {pid})" for name, pid in existing_games)
                 raise LauncherError(f"Cierra la instancia del juego que ya está abierta: {details}.")
 
             mangohud = shutil.which("mangohud")

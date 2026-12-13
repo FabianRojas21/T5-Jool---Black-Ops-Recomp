@@ -2621,10 +2621,33 @@ void __cdecl CG_PrimaryLight(int localClientNum, centity_s *cent)
             CG_ClampPrimaryLightDir(light, refLight);
         SpotLightViewMatrix(light->dir, light->angles[2], light->viewMatrix.m);
     }
+    float t5Wanted[3] = { light->origin[0], light->origin[1], light->origin[2] };
     if ( refLight->translationLimit > 0.0 )
     {
         BG_EvaluateTrajectory(&cent->nextState.lerp.pos, cgameGlob->time, light->origin);
+        t5Wanted[0] = light->origin[0]; t5Wanted[1] = light->origin[1]; t5Wanted[2] = light->origin[2];
         CG_ClampPrimaryLightOrigin(light, refLight);
+    }
+    // T5Jool: the Project Nova flashlight is dark on every renderer. Log each movable map light the first time
+    // it is lit (and again, a few times, when it is held back from where the script put it), to find it.
+    if ( refLight->translationLimit > 0.0f || refLight->rotationLimit < 1.0f )
+    {
+        static unsigned char s_seen[1024];
+        static int s_lines;
+        const unsigned idx = cent->nextState.index.brushmodel;
+        const bool lit = light->color[0] + light->color[1] + light->color[2] > 0.0f;
+        const float dx = t5Wanted[0] - light->origin[0], dy = t5Wanted[1] - light->origin[1], dz = t5Wanted[2] - light->origin[2];
+        const bool held = dx * dx + dy * dy + dz * dz > 1.0f;
+        if ( idx < 1024 && s_lines < 40 && ((lit && !(s_seen[idx] & 1)) || (held && !(s_seen[idx] & 2))) )
+        {
+            s_seen[idx] |= (lit ? 1 : 0) | (held ? 2 : 0);
+            ++s_lines;
+            Com_Printf(8, "[t5] movable light %u (%s) type %d: colour %.2f %.2f %.2f radius %.0f, at %.0f %.0f %.0f "
+                          "(script wants %.0f %.0f %.0f), limits move %.0f turn %.2f\n",
+                       idx, refLight->defName ? refLight->defName : "?", refLight->type, light->color[0], light->color[1],
+                       light->color[2], light->radius, light->origin[0], light->origin[1], light->origin[2], t5Wanted[0],
+                       t5Wanted[1], t5Wanted[2], refLight->translationLimit, refLight->rotationLimit);
+        }
     }
     light->radius = currentLight.radius + (nextLight.radius - currentLight.radius) * lightFraction;
     light->cosHalfFovOuter = currentLight.cosHalfFovOuter

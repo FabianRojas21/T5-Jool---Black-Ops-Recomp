@@ -4717,6 +4717,17 @@ int CG_DrawActiveFrame(
     int cubemapSize,
     int renderScreen)
 {
+    {
+        // T5Jool: the player flashlight (r_enableFlashlight 1 or 2, set by script) has no renderer code here;
+        // log when a level turns it on, to find the dark Project Nova flashlight.
+        extern const dvar_s *r_enableFlashlight;
+        static int s_flash = 0;
+        if ( r_enableFlashlight && r_enableFlashlight->current.integer != s_flash )
+        {
+            s_flash = r_enableFlashlight->current.integer;
+            Com_Printf(8, "[t5] r_enableFlashlight is now %d\n", s_flash);
+        }
+    }
     shellshock_parms_t *ShellshockParms; // eax
     int shellShockDuration;
     int shellShockTime;

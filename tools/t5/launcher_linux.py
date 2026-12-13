@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """Lightweight Linux launcher for T5Jool."""
 
+import csv
+import ctypes
+import ctypes.util
+from datetime import datetime
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import tempfile
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
@@ -20,11 +28,22 @@ GAME_DIRECTORY = Path.home() / "Games" / "BlackOps"
 DXVK_DEFAULT = "/home/xnmasterxn/dxvk-native-master/usr"
 BUILD_SCRIPT = ROOT / "tools/t5/build_linux.sh"
 CONFIG_PATH = Path.home() / ".config" / "t5jool_launcher.json"
+BENCHMARK_LOG = Path.home() / ".config" / "t5jool_benchmark.log"
 EXECUTABLES = {
     "Zombies / Campaña": ROOT / "build-linux-sp/T5Jool",
     "Multijugador": ROOT / "build-linux-mp/T5Jool-MP",
 }
-RESOLUTIONS = ("1920x1080", "1600x900", "1280x720")
+NATIVE_RESOLUTION = "Nativa del juego (config.cfg)"
+RESOLUTIONS = (
+    NATIVE_RESOLUTION,
+    "640x480",
+    "800x600",
+    "1024x768",
+    "1280x720",
+    "1366x768",
+    "1600x900",
+    "1920x1080",
+)
 FPS_LIMITS = ("60", "90", "120")
 MEMORY_LIMITS = {
     "4.0G": ("4.0G", "3.5G"),
@@ -33,25 +52,74 @@ MEMORY_LIMITS = {
     "Sin límite": None,
 }
 GRAPHICS_QUALITIES = {
-    "Fluido (Intel UHD)": (
+    "Bajo (Máxima fluidez)": (
         "+set", "r_aaSamples", "1",
         "+set", "r_picmip_manual", "1",
         "+set", "r_picmip", "2",
+        "+set", "r_picmip_bump", "2",
+        "+set", "r_picmip_spec", "2",
         "+set", "sm_enable", "0",
-        "+set", "r_specular", "0",
-        "+set", "r_distortion", "0",
+        "+set", "r_vsync", "0",
+        "+set", "r_detail", "0",
+        "+set", "fx_marks", "0",
     ),
-    "Equilibrado": (
+    "Medio (Equilibrado)": (
         "+set", "r_aaSamples", "1",
         "+set", "r_picmip_manual", "1",
         "+set", "r_picmip", "1",
+        "+set", "r_picmip_bump", "1",
+        "+set", "r_picmip_spec", "1",
         "+set", "sm_enable", "0",
+        "+set", "r_vsync", "0",
+        "+set", "r_detail", "1",
+        "+set", "fx_marks", "1",
     ),
     "Alto": (
         "+set", "r_aaSamples", "1",
         "+set", "r_picmip_manual", "1",
         "+set", "r_picmip", "0",
+        "+set", "r_picmip_bump", "0",
+        "+set", "r_picmip_spec", "0",
+        "+set", "sm_enable", "1",
+        "+set", "r_vsync", "0",
+        "+set", "r_detail", "2",
+        "+set", "fx_marks", "1",
     ),
+    "Extra (Máximo)": (
+        "+set", "r_aaSamples", "2",
+        "+set", "r_picmip_manual", "1",
+        "+set", "r_picmip", "0",
+        "+set", "r_picmip_bump", "0",
+        "+set", "r_picmip_spec", "0",
+        "+set", "sm_enable", "1",
+        "+set", "r_vsync", "0",
+        "+set", "r_detail", "2",
+        "+set", "fx_marks", "1",
+    ),
+    "Personalizada (dentro del juego)": (),
+}
+BENCHMARK_PROFILES = {
+    "Bajo (Máxima fluidez)": GRAPHICS_QUALITIES["Bajo (Máxima fluidez)"],
+    "Medio (Equilibrado)": GRAPHICS_QUALITIES["Medio (Equilibrado)"],
+    "Alto": GRAPHICS_QUALITIES["Alto"],
+}
+BENCHMARK_TRIALS = (
+    ("1920x1080", "Alto"),
+    ("1920x1080", "Medio (Equilibrado)"),
+    ("1366x768", "Alto"),
+    ("1366x768", "Medio (Equilibrado)"),
+    ("1280x720", "Alto"),
+    ("1280x720", "Medio (Equilibrado)"),
+    ("1280x720", "Bajo (Máxima fluidez)"),
+)
+BENCHMARK_STARTUP_SECONDS = 30
+BENCHMARK_SAMPLE_SECONDS = 12
+BENCHMARK_WINDOW_TIMEOUT_SECONDS = 90
+BENCHMARK_MIN_AVERAGE_FPS = 45.0
+BENCHMARK_QUALITY_RANK = {
+    "Bajo (Máxima fluidez)": 1,
+    "Medio (Equilibrado)": 2,
+    "Alto": 3,
 }
 DXVK_OPTIONS = (
     "dxvk.numCompilerThreads = 2",
@@ -66,7 +134,7 @@ DEFAULT_SETTINGS = {
     "fullscreen": True,
     "mod": NO_MOD,
     "memory_limit": "4.5G",
-    "graphics_quality": "Fluido (Intel UHD)",
+    "graphics_quality": "Bajo (Máxima fluidez)",
     "connect": "",
 }
 
@@ -80,6 +148,281 @@ ACCENT = "#e24b3b"
 
 class LauncherError(Exception):
     pass
+
+
+class BenchmarkCleanupError(LauncherError):
+    pass
+
+
+class X11DamageMonitor:
+    """Measure window repaint activity without drawing an on-screen overlay."""
+
+    def __init__(self):
+        x11_path = ctypes.util.find_library("X11")
+        damage_path = ctypes.util.find_library("Xdamage")
+        if not x11_path or not damage_path:
+            raise LauncherError("No se encontraron las bibliotecas X11/XDamage para medir fotogramas.")
+        self.x11 = ctypes.CDLL(x11_path)
+        self.damage_library = ctypes.CDLL(damage_path)
+        self._configure_x11()
+        self.display = self.x11.XOpenDisplay(None)
+        if not self.display:
+            raise LauncherError("No se pudo abrir la pantalla X11 para el benchmark.")
+        self.damage_event_base = ctypes.c_int()
+        self.damage_error_base = ctypes.c_int()
+        if not self.damage_library.XDamageQueryExtension(
+            self.display, ctypes.byref(self.damage_event_base), ctypes.byref(self.damage_error_base)
+        ):
+            self.close()
+            raise LauncherError("La extensión XDamage no está disponible en esta sesión gráfica.")
+        self.cardinal_atom = self.x11.XInternAtom(self.display, b"CARDINAL", 0)
+        self.pid_atom = self.x11.XInternAtom(self.display, b"_NET_WM_PID", 0)
+
+    def _configure_x11(self):
+        display = ctypes.c_void_p
+        window = ctypes.c_ulong
+        self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self.x11.XOpenDisplay.restype = display
+        self.x11.XCloseDisplay.argtypes = [display]
+        self.x11.XCloseDisplay.restype = ctypes.c_int
+        self.x11.XDefaultRootWindow.argtypes = [display]
+        self.x11.XDefaultRootWindow.restype = window
+        self.x11.XQueryTree.argtypes = [
+            display,
+            window,
+            ctypes.POINTER(window),
+            ctypes.POINTER(window),
+            ctypes.POINTER(ctypes.POINTER(window)),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        self.x11.XQueryTree.restype = ctypes.c_int
+        self.x11.XFetchName.argtypes = [display, window, ctypes.POINTER(ctypes.c_char_p)]
+        self.x11.XFetchName.restype = ctypes.c_int
+        self.x11.XGetWindowProperty.argtypes = [
+            display,
+            window,
+            ctypes.c_ulong,
+            ctypes.c_long,
+            ctypes.c_long,
+            ctypes.c_int,
+            ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        self.x11.XGetWindowProperty.restype = ctypes.c_int
+        self.x11.XFree.argtypes = [ctypes.c_void_p]
+        self.x11.XFree.restype = ctypes.c_int
+        self.x11.XInternAtom.argtypes = [display, ctypes.c_char_p, ctypes.c_int]
+        self.x11.XInternAtom.restype = ctypes.c_ulong
+        self.x11.XSendEvent.argtypes = [
+            display,
+            window,
+            ctypes.c_int,
+            ctypes.c_long,
+            ctypes.c_void_p,
+        ]
+        self.x11.XSendEvent.restype = ctypes.c_int
+        self.x11.XFlush.argtypes = [display]
+        self.x11.XPending.argtypes = [display]
+        self.x11.XPending.restype = ctypes.c_int
+        self.x11.XNextEvent.argtypes = [display, ctypes.c_void_p]
+        self.x11.XSync.argtypes = [display, ctypes.c_int]
+        self.x11.XSync.restype = ctypes.c_int
+        self.damage_library.XDamageQueryExtension.argtypes = [
+            display,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        self.damage_library.XDamageQueryExtension.restype = ctypes.c_int
+        self.damage_library.XDamageCreate.argtypes = [display, window, ctypes.c_int]
+        self.damage_library.XDamageCreate.restype = ctypes.c_ulong
+        self.damage_library.XDamageDestroy.argtypes = [display, ctypes.c_ulong]
+        self.damage_library.XDamageSubtract.argtypes = [
+            display,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+        ]
+
+    def close(self):
+        if getattr(self, "display", None):
+            self.x11.XCloseDisplay(self.display)
+            self.display = None
+
+    def windows(self):
+        root = self.x11.XDefaultRootWindow(self.display)
+        found = []
+        stack = [(root, 0)]
+        while stack:
+            parent, depth = stack.pop()
+            if depth >= 5:
+                continue
+            root_return = ctypes.c_ulong()
+            parent_return = ctypes.c_ulong()
+            children = ctypes.POINTER(ctypes.c_ulong)()
+            child_count = ctypes.c_uint()
+            if not self.x11.XQueryTree(
+                self.display,
+                parent,
+                ctypes.byref(root_return),
+                ctypes.byref(parent_return),
+                ctypes.byref(children),
+                ctypes.byref(child_count),
+            ):
+                continue
+            for child in children[: child_count.value] if children else ():
+                title_ptr = ctypes.c_char_p()
+                title = ""
+                if self.x11.XFetchName(self.display, child, ctypes.byref(title_ptr)) and title_ptr.value:
+                    title = title_ptr.value.decode("utf-8", errors="replace")
+                    self.x11.XFree(ctypes.cast(title_ptr, ctypes.c_void_p))
+                pid = self._window_pid(child)
+                if title:
+                    found.append((child, pid, title))
+                stack.append((child, depth + 1))
+            if children:
+                self.x11.XFree(ctypes.cast(children, ctypes.c_void_p))
+        return found
+
+    def _window_pid(self, window):
+        actual_type = ctypes.c_ulong()
+        actual_format = ctypes.c_int()
+        item_count = ctypes.c_ulong()
+        bytes_after = ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        status = self.x11.XGetWindowProperty(
+            self.display,
+            window,
+            self.pid_atom,
+            0,
+            1,
+            0,
+            self.cardinal_atom,
+            ctypes.byref(actual_type),
+            ctypes.byref(actual_format),
+            ctypes.byref(item_count),
+            ctypes.byref(bytes_after),
+            ctypes.byref(data),
+        )
+        pid = 0
+        if status == 0 and data and actual_format.value == 32 and item_count.value:
+            pid = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[0]
+        if data:
+            self.x11.XFree(data)
+        return pid
+
+    def find_game_window(self, unit_name=None):
+        matches = []
+        titled_matches = []
+        for window, pid, title in self.windows():
+            if "t5jool" in title.lower():
+                titled_matches.append(window)
+            if unit_name:
+                if not pid:
+                    continue
+                try:
+                    cgroups = Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8")
+                except OSError:
+                    continue
+                if unit_name not in cgroups:
+                    continue
+            elif "t5jool" not in title.lower():
+                continue
+            matches.append(window)
+        if len(matches) == 1:
+            return matches[0]
+        if unit_name and not matches and len(titled_matches) == 1:
+            return titled_matches[0]
+        return None
+
+    def request_close(self, window):
+        class ClientMessage(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int),
+                ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong),
+                ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int),
+                ("data", ctypes.c_long * 5),
+            ]
+
+        class XEvent(ctypes.Union):
+            _fields_ = [("type", ctypes.c_int), ("client", ClientMessage), ("pad", ctypes.c_long * 24)]
+
+        protocols = self.x11.XInternAtom(self.display, b"WM_PROTOCOLS", 0)
+        delete_window = self.x11.XInternAtom(self.display, b"WM_DELETE_WINDOW", 0)
+        event = XEvent()
+        event.client = ClientMessage(
+            33, 0, 1, self.display, window, protocols, 32, (ctypes.c_long * 5)(delete_window, 0, 0, 0, 0)
+        )
+        self.x11.XSendEvent(self.display, window, 0, 0, ctypes.byref(event))
+        self.x11.XFlush(self.display)
+
+    def measure_damage_rate(self, window, duration):
+        damage = self.damage_library.XDamageCreate(self.display, window, 3)
+        if not damage:
+            raise LauncherError("XDamage no pudo observar la ventana del juego.")
+        self.x11.XSync(self.display, 0)
+        event = ctypes.create_string_buffer(192)
+        while self.x11.XPending(self.display):
+            self.x11.XNextEvent(self.display, event)
+        self.damage_library.XDamageSubtract(self.display, damage, 0, 0)
+        buckets = [0] * duration
+        started = time.monotonic()
+        try:
+            while time.monotonic() - started < duration:
+                while self.x11.XPending(self.display):
+                    self.x11.XNextEvent(self.display, event)
+                    event_type = ctypes.cast(event, ctypes.POINTER(ctypes.c_int))[0]
+                    if event_type == self.damage_event_base.value:
+                        damage_id = ctypes.cast(
+                            ctypes.byref(event, 40), ctypes.POINTER(ctypes.c_ulong)
+                        )[0]
+                        if damage_id == damage:
+                            elapsed = min(duration - 1, int(time.monotonic() - started))
+                            buckets[elapsed] += 1
+                            self.damage_library.XDamageSubtract(self.display, damage, 0, 0)
+                time.sleep(0.002)
+        finally:
+            self.damage_library.XDamageDestroy(self.display, damage)
+        average = sum(buckets) / duration
+        minimum = min(buckets)
+        return average, float(minimum), sum(buckets)
+
+
+def parse_resolution(value):
+    if value == NATIVE_RESOLUTION:
+        return None
+    match = re.fullmatch(r"([1-9]\d{2,4})x([1-9]\d{2,4})", value.strip())
+    if not match:
+        raise LauncherError("La resolución debe tener el formato ancho x alto, por ejemplo 1920x1080.")
+    width, height = (int(part) for part in match.groups())
+    if width > 16384 or height > 16384:
+        raise LauncherError("La resolución supera el límite admitido de 16384x16384.")
+    return width, height
+
+
+def recommend_benchmark_result(results):
+    eligible = []
+    for result in results:
+        try:
+            resolution = parse_resolution(result["resolution"])
+            average_fps = float(result["average_fps"])
+            quality_rank = BENCHMARK_QUALITY_RANK[result["profile"]]
+        except (KeyError, TypeError, ValueError, LauncherError):
+            continue
+        if resolution is None or not math.isfinite(average_fps) or average_fps < BENCHMARK_MIN_AVERAGE_FPS:
+            continue
+        width, height = resolution
+        eligible.append(
+            ((width * height, quality_rank, average_fps), result)
+        )
+    return max(eligible, key=lambda candidate: candidate[0])[1] if eligible else None
 
 
 def load_settings():
@@ -105,7 +448,13 @@ def load_settings():
             "memory_limit": MEMORY_LIMITS,
             "graphics_quality": GRAPHICS_QUALITIES,
         }[key]
-        if isinstance(value, str) and value in choices:
+        valid_resolution = key == "resolution" and isinstance(value, str)
+        if valid_resolution:
+            try:
+                parse_resolution(value)
+            except LauncherError:
+                valid_resolution = False
+        if isinstance(value, str) and (value in choices or valid_resolution):
             settings[key] = value
         elif key in saved:
             warnings.append(f"Se ignoró el valor inválido de «{key}» en la configuración.")
@@ -351,7 +700,7 @@ class T5JoolLauncher:
             options,
             textvariable=self.resolution,
             values=RESOLUTIONS,
-            state="readonly",
+            state="normal",
             width=16,
         ).grid(row=1, column=1, sticky="ew", padx=(0, 20), pady=8)
 
@@ -433,9 +782,19 @@ class T5JoolLauncher:
         )
         self.open_folder_button.pack(side="left", padx=(10, 0))
         ttk.Label(actions, textvariable=self.status, style="HeaderSub.TLabel").pack(side="right", padx=4)
+        benchmark_actions = tk.Frame(outer, bg=BACKGROUND)
+        benchmark_actions.pack(fill="x", pady=(0, 12))
+        self.benchmark_button = ttk.Button(
+            benchmark_actions,
+            text="Calibrar gráficos automáticamente (45–60 FPS)",
+            style="T5.TButton",
+            command=self.calibrate_graphics,
+        )
+        self.benchmark_button.pack(side="left")
         self._bind_hover(self.launch_button, "Accent.TButton", "AccentHover.TButton")
         self._bind_hover(self.update_button, "T5.TButton", "T5Hover.TButton")
         self._bind_hover(self.open_folder_button, "T5.TButton", "T5Hover.TButton")
+        self._bind_hover(self.benchmark_button, "T5.TButton", "T5Hover.TButton")
 
         log_panel = self._card(outer)
         log_panel.pack(fill="both", expand=True)
@@ -531,7 +890,11 @@ class T5JoolLauncher:
     def schedule_save(self, *_args):
         if self.save_callback is not None:
             self.root.after_cancel(self.save_callback)
-        self.save_callback = self.root.after(450, self.save_current_settings)
+        self.save_callback = self.root.after(450, self.save_scheduled_settings)
+
+    def save_scheduled_settings(self):
+        self.save_callback = None
+        self.save_current_settings()
 
     def current_settings(self):
         try:
@@ -551,16 +914,20 @@ class T5JoolLauncher:
         }
 
     def save_current_settings(self):
-        self.save_callback = None
+        if self.save_callback is not None:
+            self.root.after_cancel(self.save_callback)
+            self.save_callback = None
         try:
             self.settings = self.current_settings()
             save_settings(self.settings)
             self.last_save_error = None
+            return True
         except OSError as exc:
             message = f"No se pudo guardar {CONFIG_PATH}: {exc}"
             if message != self.last_save_error:
                 self.append_log("ERROR: " + message)
                 self.last_save_error = message
+            return False
 
     def clear_console(self):
         self.output.configure(state="normal")
@@ -579,6 +946,7 @@ class T5JoolLauncher:
         self.launch_button.configure(state=state)
         self.update_button.configure(state=state)
         self.open_folder_button.configure(state=state)
+        self.benchmark_button.configure(state=state)
         self.status.set(status)
 
     def run_background(self, status, action):
@@ -625,6 +993,7 @@ class T5JoolLauncher:
                 raise LauncherError("No se encontró systemd-run; no se puede aplicar el límite de memoria.")
             if self.graphics_quality.get() not in GRAPHICS_QUALITIES:
                 raise LauncherError("La calidad gráfica seleccionada no es válida.")
+            parse_resolution(self.resolution.get())
             if self.mod.get() != NO_MOD and (
                 not self.mod.get()
                 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for char in self.mod.get())
@@ -667,19 +1036,25 @@ class T5JoolLauncher:
             if memory_properties is not None:
                 memory_max, memory_high = memory_properties
                 command.extend(["-p", f"MemoryMax={memory_max}", "-p", f"MemoryHigh={memory_high}"])
-            command.extend(
+            game_arguments = [
+                str(settings["executable"]),
+                "+set",
+                "fs_basepath",
+                str(game_directory),
+            ]
+            if settings["resolution"] != NATIVE_RESOLUTION:
+                game_arguments.extend(
+                    [
+                        "+set",
+                        "r_mode",
+                        settings["resolution"],
+                        "+set",
+                        "r_fullscreen",
+                        "1" if settings["fullscreen"] else "0",
+                    ]
+                )
+            game_arguments.extend(
                 [
-                    "--",
-                    str(settings["executable"]),
-                    "+set",
-                    "fs_basepath",
-                    str(game_directory),
-                    "+set",
-                    "r_mode",
-                    settings["resolution"],
-                    "+set",
-                    "r_fullscreen",
-                    "1" if settings["fullscreen"] else "0",
                     "+set",
                     "com_maxfps",
                     settings["fps"],
@@ -689,6 +1064,7 @@ class T5JoolLauncher:
                     *GRAPHICS_QUALITIES[settings["graphics_quality"]],
                 ]
             )
+            command.extend(["--", *game_arguments])
             if settings["mod"] != NO_MOD:
                 command.extend(["+set", "fs_game", "mods/" + settings["mod"]])
             if settings["connect"]:
@@ -699,6 +1075,360 @@ class T5JoolLauncher:
             run_command(command, ROOT, env, log)
 
         self.run_background("Iniciando juego...", action)
+
+    def calibrate_graphics(self):
+        if self.busy:
+            return
+        if not messagebox.askyesno(
+            "Calibración gráfica",
+            "Se ejecutarán siete pruebas de Kino der Toten. Cada una tarda aproximadamente "
+            "45 segundos y la ventana del juego se cerrará entre pruebas.\n\n"
+            "La medición principal usa MangoHud sin mostrar el overlay. Si no está instalado, "
+            "se usará XDamage, una estimación de actividad de repintado (no un contador exacto "
+            "de presentaciones). Guarda tu partida y cierra cualquier otra instancia del juego "
+            "antes de continuar.",
+            parent=self.root,
+        ):
+            return
+        self.save_current_settings()
+        settings = self.current_settings()
+        self.run_background(
+            "Calibrando gráficos...",
+            lambda log: self.run_graphics_benchmark(settings, log),
+        )
+
+    def run_graphics_benchmark(self, settings, log):
+        game_directory = ensure_game_directory(log)
+        ensure_dxvk_config(game_directory, log)
+        if settings["memory_limit"] not in MEMORY_LIMITS:
+            raise LauncherError("El límite de memoria seleccionado no es válido.")
+        executable = EXECUTABLES["Zombies / Campaña"]
+        if not executable.is_file():
+            raise LauncherError(f"No se encontró {executable}; compila primero el modo Zombies/Campaña.")
+        systemd_run = shutil.which("systemd-run")
+        if not systemd_run:
+            raise LauncherError("No se encontró systemd-run para ejecutar el benchmark de forma aislada.")
+
+        monitor = X11DamageMonitor()
+        try:
+            existing_games = [
+                (pid, title)
+                for _window, pid, title in monitor.windows()
+                if "t5jool" in title.lower()
+            ]
+            if existing_games:
+                details = ", ".join(f"{title} (PID {pid})" for pid, title in existing_games)
+                raise LauncherError(f"Cierra la instancia del juego que ya está abierta: {details}.")
+
+            mangohud = shutil.which("mangohud")
+            method = "MangoHud, registro silencioso"
+            if not mangohud:
+                method = "XDamage, proxy aproximado de repintado"
+                log("MangoHud no está instalado; se usará la medición aproximada de XDamage.")
+            BENCHMARK_LOG.parent.mkdir(parents=True, exist_ok=True)
+            self._write_benchmark_log(
+                f"=== {datetime.now().astimezone().isoformat(timespec='seconds')} | "
+                f"Inicio; método={method}; warm-up={BENCHMARK_STARTUP_SECONDS}s; "
+                f"muestreo={BENCHMARK_SAMPLE_SECONDS}s ==="
+            )
+            log(f"Resultados detallados: {BENCHMARK_LOG}")
+
+            results = []
+            for index, (resolution, profile) in enumerate(BENCHMARK_TRIALS, start=1):
+                log(f"Prueba {index}/{len(BENCHMARK_TRIALS)}: {resolution} · {profile}")
+                try:
+                    result = self._run_benchmark_trial(
+                        index,
+                        resolution,
+                        profile,
+                        settings,
+                        game_directory,
+                        executable,
+                        systemd_run,
+                        mangohud,
+                        monitor,
+                    )
+                except BenchmarkCleanupError:
+                    raise
+                except (LauncherError, OSError, subprocess.SubprocessError) as exc:
+                    result = {
+                        "resolution": resolution,
+                        "profile": profile,
+                        "error": str(exc),
+                    }
+                    self._write_benchmark_log(
+                        f"{datetime.now().astimezone().isoformat(timespec='seconds')} | "
+                        f"{resolution} | {profile} | ERROR: {exc}"
+                    )
+                    log(f"Prueba fallida: {exc}")
+                results.append(result)
+
+            recommendation = recommend_benchmark_result(results)
+            if recommendation:
+                self._write_benchmark_log(
+                    "RECOMENDACIÓN: "
+                    f"{recommendation['resolution']} · {recommendation['profile']} · "
+                    f"{recommendation['average_fps']:.1f} FPS promedio; límite aplicado=60 FPS"
+                )
+            else:
+                self._write_benchmark_log(
+                    "RECOMENDACIÓN: ninguna configuración alcanzó 45 FPS de promedio."
+                )
+            self.root.after(0, self.apply_benchmark_recommendation, recommendation)
+        finally:
+            monitor.close()
+
+    def _run_benchmark_trial(
+        self,
+        index,
+        resolution,
+        profile,
+        settings,
+        game_directory,
+        executable,
+        systemd_run,
+        mangohud,
+        monitor,
+    ):
+        unit_name = f"t5jool-benchmark-{os.getpid()}-{time.time_ns()}-{index}.scope"
+        command = [
+            systemd_run,
+            "--user",
+            "--scope",
+            f"--unit={unit_name}",
+        ]
+        memory_properties = MEMORY_LIMITS.get(settings["memory_limit"])
+        if memory_properties is not None:
+            memory_max, memory_high = memory_properties
+            command.extend(["-p", f"MemoryMax={memory_max}", "-p", f"MemoryHigh={memory_high}"])
+
+        game_command = [
+            str(executable),
+            "+set",
+            "fs_basepath",
+            str(game_directory),
+            "+set",
+            "r_mode",
+            resolution,
+            "+set",
+            "r_fullscreen",
+            "1",
+            "+set",
+            "com_maxfps",
+            "120",
+            "+set",
+            "r_vsync",
+            "0",
+            "+set",
+            "cg_fov_default",
+            str(settings["fov"]),
+            *BENCHMARK_PROFILES[profile],
+            "+devmap",
+            "zombie_theater",
+        ]
+        if mangohud:
+            game_command = [mangohud, "--dlsym", *game_command]
+        command.extend(["--", *game_command])
+
+        env = os.environ.copy()
+        env["BO1_GAME_DIR"] = str(game_directory)
+        env["DXVK_CONFIG_FILE"] = str(game_directory / "dxvk.conf")
+
+        with tempfile.TemporaryDirectory(prefix=f"t5jool-benchmark-{index}-") as temporary_directory:
+            output_directory = Path(temporary_directory)
+            output_path = output_directory / "engine-output.log"
+            if mangohud:
+                env["MANGOHUD"] = "1"
+                env["MANGOHUD_CONFIG"] = (
+                    "no_display,"
+                    f"autostart_log={BENCHMARK_STARTUP_SECONDS},"
+                    f"log_duration={BENCHMARK_SAMPLE_SECONDS},"
+                    "log_interval=100,"
+                    "fps,"
+                    f"output_folder={output_directory}"
+                )
+            window = None
+            process = None
+            stdout_file = output_path.open("w", encoding="utf-8")
+            try:
+                process = subprocess.Popen(
+                    command,
+                    cwd=str(ROOT),
+                    env=env,
+                    stdout=stdout_file,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                started = time.monotonic()
+                window_deadline = started + BENCHMARK_WINDOW_TIMEOUT_SECONDS
+                while time.monotonic() < window_deadline:
+                    return_code = process.poll()
+                    if return_code is not None:
+                        raise LauncherError(
+                            f"El juego terminó antes de abrir una ventana (código {return_code}); "
+                            "revisa la consola del lanzador."
+                        )
+                    window = monitor.find_game_window(unit_name)
+                    if window is not None:
+                        break
+                    time.sleep(0.5)
+                if window is None:
+                    raise LauncherError(
+                        "No se encontró una ventana del juego en el scope del benchmark."
+                    )
+
+                startup_deadline = started + BENCHMARK_STARTUP_SECONDS
+                self._wait_for_benchmark_deadline(process, startup_deadline)
+                method = "XDamage (proxy aproximado)"
+                metrics = None
+                if mangohud:
+                    sample_deadline = startup_deadline + BENCHMARK_SAMPLE_SECONDS + 3
+                    self._wait_for_benchmark_deadline(process, sample_deadline)
+                    metrics = self._read_mangohud_metrics(output_directory)
+                    if metrics is not None:
+                        method = "MangoHud (FPS registrado, sin overlay)"
+                    else:
+                        self._log_from_worker(
+                            "MangoHud no generó un CSV legible; se usará XDamage como respaldo."
+                        )
+
+                if metrics is None:
+                    average_fps, minimum_fps, repaint_count = monitor.measure_damage_rate(
+                        window, BENCHMARK_SAMPLE_SECONDS
+                    )
+                    metrics = (average_fps, minimum_fps, repaint_count)
+                average_fps, minimum_fps, sample_count = metrics
+                result = {
+                    "resolution": resolution,
+                    "profile": profile,
+                    "average_fps": average_fps,
+                    "minimum_fps": minimum_fps,
+                    "sample_count": sample_count,
+                    "method": method,
+                }
+                self._write_benchmark_log(
+                    f"{datetime.now().astimezone().isoformat(timespec='seconds')} | "
+                    f"{resolution} | {profile} | promedio={average_fps:.1f} FPS | "
+                    f"mínimo={minimum_fps:.1f} FPS | muestras={sample_count} | método={method}"
+                )
+                self._log_from_worker(
+                    f"Resultado: promedio {average_fps:.1f} FPS, mínimo {minimum_fps:.1f} FPS "
+                    f"({method})."
+                )
+                return result
+            finally:
+                if process is not None:
+                    self._stop_benchmark_process(process, unit_name, monitor, window)
+                stdout_file.close()
+
+    @staticmethod
+    def _wait_for_benchmark_deadline(process, deadline):
+        while time.monotonic() < deadline:
+            return_code = process.poll()
+            if return_code is not None:
+                raise LauncherError(
+                    f"El juego terminó durante la medición (código {return_code})."
+                )
+            time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
+
+    @staticmethod
+    def _read_mangohud_metrics(directory):
+        values = []
+        for csv_path in directory.glob("*.csv"):
+            try:
+                with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
+                    reader = csv.DictReader(csv_file)
+                    fps_column = next(
+                        (key for key in (reader.fieldnames or ()) if key.strip().lower() == "fps"),
+                        None,
+                    )
+                    if fps_column is None:
+                        continue
+                    for row in reader:
+                        try:
+                            fps = float(row[fps_column])
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(fps) and fps >= 0:
+                            values.append(fps)
+            except (OSError, csv.Error):
+                continue
+        if not values:
+            return None
+        return statistics.fmean(values), min(values), len(values)
+
+    @staticmethod
+    def _write_benchmark_log(line):
+        with BENCHMARK_LOG.open("a", encoding="utf-8") as benchmark_file:
+            benchmark_file.write(line + "\n")
+
+    def _log_from_worker(self, line):
+        self.root.after(0, self.append_log, line)
+
+    def _stop_benchmark_process(self, process, unit_name, monitor, window):
+        if process.poll() is not None:
+            return
+        if window is not None:
+            monitor.request_close(window)
+        try:
+            process.wait(timeout=12)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+        systemctl = shutil.which("systemctl")
+        if systemctl:
+            try:
+                subprocess.run(
+                    [systemctl, "--user", "stop", unit_name],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=15,
+                )
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired as exc:
+            raise BenchmarkCleanupError(
+                f"No se pudo cerrar el proceso del benchmark ({unit_name}); "
+                "se detuvo la secuencia para no solapar pruebas."
+            ) from exc
+
+    def apply_benchmark_recommendation(self, recommendation):
+        if recommendation is None:
+            messagebox.showwarning(
+                "Calibración completada",
+                "Ninguna prueba registró un promedio de al menos 45 FPS. "
+                f"Los resultados están en {BENCHMARK_LOG}; no se cambiaron tus ajustes.",
+                parent=self.root,
+            )
+            return
+        self.resolution.set(recommendation["resolution"])
+        self.graphics_quality.set(recommendation["profile"])
+        self.fps.set("60")
+        if not self.save_current_settings():
+            messagebox.showwarning(
+                "Configuración no guardada",
+                "Se aplicaron los ajustes recomendados en el lanzador, pero no se pudieron "
+                f"guardar en {CONFIG_PATH}. Revisa la consola y guarda de nuevo.",
+                parent=self.root,
+            )
+            return
+        self.append_log(
+            f"Recomendación aplicada: {recommendation['resolution']} · "
+            f"{recommendation['profile']} · {recommendation['average_fps']:.1f} FPS; límite 60."
+        )
+        messagebox.showinfo(
+            "Calibración completada",
+            f"Mejor configuración para este PC:\n\n"
+            f"{recommendation['resolution']} · {recommendation['profile']}\n"
+            f"Promedio: {recommendation['average_fps']:.1f} FPS "
+            f"(mínimo: {recommendation['minimum_fps']:.1f} FPS)\n\n"
+            f"Se aplicó y guardó con límite de 60 FPS.\nResultados: {BENCHMARK_LOG}",
+            parent=self.root,
+        )
 
     def open_game_folder(self):
         xdg_open = shutil.which("xdg-open")

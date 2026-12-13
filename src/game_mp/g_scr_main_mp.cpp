@@ -20952,6 +20952,21 @@ static void GScr_MissionFailed_SP()
 
 static void GScr_ContinueAfterDeath_SP()
 {
+    // T5Jool: as retail does, the level starts again and the checkpoint is loaded into it (the same path as
+    // RESUME GAME, from the copy on disk). Restoring over the live level each time left it a little more
+    // damaged at every death: after a few, script strings were freed while still in use (Hue City crash).
+    // campaign_checkpoint_reload 0 restores in place, which is quicker.
+    static const dvar_s *reload = _Dvar_RegisterBool("campaign_checkpoint_reload", true, 0,
+        "After a death, restart the level and load the checkpoint into it (as retail) instead of restoring over it");
+    char savedMap[64] = {};
+    if (reload && reload->current.enabled && G_CheckpointDiskSave_SP(savedMap, sizeof(savedMap), nullptr)
+        && !I_stricmp(savedMap, Dvar_GetString("mapname")))
+    {
+        Com_Printf(15, "CHECKPOINT_RELOAD {\"map\":\"%s\"}\n", savedMap);
+        G_CheckpointArmDiskResume_SP();
+        Cbuf_AddText(0, "fast_restart\n");
+        return;
+    }
     if (!G_CheckpointTryLoad_SP())
         Cbuf_AddText(0, "fast_restart\n");
 }

@@ -14,6 +14,7 @@
 - Clearer log when a script calls a function that does not exist
 
 ### Fixes
+- **Campaign checkpoints**: after a death the level restarts and the checkpoint is loaded into it, as on PC, instead of being restored over the running level: dying several times at the same checkpoint no longer corrupts the game (crash in Hue City). `campaign_checkpoint_reload 0` restores in place as before
 - **Lag spikes on Vulkan native**: the pipeline cache is saved on a background thread
 - **Sun flare and light coronas on Vulkan native**: occlusion queries are counted on the GPU, so the sun glare and the glow around lamps appear and fade behind walls as on DXVK (they were always hidden)
 - **Shader translation**: matrix, lighting and predicated instructions that were skipped are translated (Vulkan native and OpenGL ES)

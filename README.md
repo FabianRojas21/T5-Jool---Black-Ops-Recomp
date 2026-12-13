@@ -7,7 +7,7 @@
 A native 64-bit port of Black Ops (Campaign, Zombies and Multiplayer) for Linux and Android</p>
 
 <p align="center">
-  <a href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/releases"><img src="https://img.shields.io/badge/download-v0.21--alpha-e2242a?style=for-the-badge" alt="Download"></a>
+  <a href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/releases"><img src="https://img.shields.io/badge/download-v0.22--alpha-e2242a?style=for-the-badge" alt="Download"></a>
   <a href="https://discord.gg/rcMeKZcShx"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge" alt="Discord"></a>
   <a href="https://joolace.github.io/T5Jool/"><img src="https://img.shields.io/badge/website-visit-111114?style=for-the-badge" alt="Website"></a>
 </p>
@@ -134,12 +134,13 @@ Loose `.gsc` scripts load with every level, as on Plutonium T5. Put them in the 
 
 ## What's new
 
-See the full [CHANGELOG](CHANGELOG.md). Highlights of **v0.21-alpha**:
-- **Native Vulkan renderer** (experimental): no DXVK in between, 120 fps in Zombies on recent Adreno GPUs, lighter on the GPU than DXVK, its own performance overlay
-- **Smoother OpenGL ES**: its own thread, no 60 FPS cap, dark maps fixed
-- **Lighter shadows**, **bloom and blur in the right place**, **fog on Vulkan native**
-- Fixes: freeze when leaving a custom map, CUSTOM MAPS after a game, network logging crash, Campaign turrets, Pack-a-Punch crash
-- **Reorganised settings**: renderer, driver and frame generation in Graphics
+See the full [CHANGELOG](CHANGELOG.md). Highlights of **v0.22-alpha**:
+- **Plutonium-style scripts**: drop `.gsc` files into `scripts/` for Campaign, Zombies and Multiplayer ([guide](docs/SCRIPTS.md))
+- **Sturdier mods and custom maps** (from OpenBLOPS-NX): bigger pools, one warning instead of a stopped game
+- **Campaign checkpoints** reloaded as on PC after a death: no more Hue City crash
+- Graphics: **soft shadows**, **sun flare**, **rain** without streaks, the **Project Nova flashlight**, model detail at a wide FOV, no lag spikes on Vulkan native
+
+**v0.21-alpha**: Native Vulkan renderer (experimental), smoother OpenGL ES, bloom and fog fixes.
 
 **v0.20-alpha**: Jool Menu Zombies page, split-screen on custom maps, mod weapons in zones, checkpoint freeze fix.
 
@@ -239,6 +240,7 @@ In the launcher use **Report a bug** (home screen) or Settings > Help and about 
 - [x] Split-screen Zombies, PlayStation controllers, bigger mods, whole-weapon camos, Model detail (v0.19)
 - [x] Jool Menu Zombies page, split-screen on custom maps, mod weapons in zones, checkpoint freeze fix (v0.20)
 - [x] Native Vulkan renderer (experimental), smoother OpenGL ES, bloom and fog fixes (v0.21)
+- [x] Plutonium-style scripts, sturdier mods, checkpoint reload, shadow, rain and flashlight fixes (v0.22)
 - [ ] Textures converted for OpenGL ES (faster big maps on weak GPUs)
 - [ ] v0.8 features on the new engine: solo saves, Zombies co-op online
 

@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.22-alpha
+*December 2026*
+
+> **Plutonium-style scripts** for Campaign, Zombies and Multiplayer; sturdier **mods and custom maps** from OpenBLOPS-NX; **campaign checkpoints** reloaded as on PC after a death (no more Hue City crash); and a round of graphics fixes: **soft shadows**, the **sun flare**, **rain** without streaks, the **Project Nova flashlight**, model detail at a wide FOV, and no more lag spikes on Vulkan native.
 
 ### Scripts
 - **Plutonium-style scripts**: loose `.gsc` files in `scripts/sp/`, `scripts/sp/zom/` (or `scripts/zm/`) and `scripts/mp/` load with every level, with `main()` and `init()` run as on Plutonium T5
@@ -20,10 +23,20 @@
 - **Shader translation**: matrix, lighting and predicated instructions that were skipped are translated (Vulkan native and OpenGL ES)
 - **Rain streaks (Vulkan native and OpenGL ES)**: rain and other particle clouds no longer stretch into lines across the screen (Cuba and other rainy maps, on every GPU)
 - **Soft sun shadows (Vulkan native and OpenGL ES)**: shadow edges are smooth again instead of blocky stair steps, as on DXVK, on the world and on the arms and weapon in first person
-- **Flashlight (campaign)**: the player's flashlight lights the way again (Project Nova below deck); it lit nothing on any renderer
+- **Flashlight (campaign)**: the player's flashlight lights the way again (Project Nova below deck); it lit nothing on any renderer, and effect spot lights no longer point straight up
 - **Model detail with a wide field of view**: at FOV above 65 models no longer drop detail a few steps away (at 120 the game cut it nearly three times closer)
 - **Mali GPUs (Vulkan native)**: vertex shader outputs that were never written are now 0
-- **Project Nova**: the TT-33 flashlight lights the ship again (its light definition is missing in that map)
+
+### For testers
+- **Jool Menu > View > Capture frame** (Vulkan native): saves the frame on screen 3 seconds later to the logs, as often as needed, instead of `T5_VK_CAPTURE` at a fixed time from start
+- The log names the frames that took much longer than the others (`hitch`), with what the renderer did in them; `T5_VK_HITCH=0` turns it off
+- Plutonium script loading, checkpoint reloads and button queries by scripts are logged
+
+### Known issues
+- The **flashlight casts no shadows** and can light a little through thin walls
+- After a checkpoint reload an enemy mid-way through a scripted move may stand still until the script moves on
+- **Split-screen** is experimental: Zombies only, heavy on weak devices
+- **Weak GPUs** (Adreno 610, Mali-G52, PowerVR): heavy maps stay slow; DXVK and Vulkan native need a Vulkan 1.3 driver, otherwise use OpenGL ES
 
 ## v0.21-alpha
 *December 2026*

@@ -22,6 +22,8 @@ void (*T5_Pluto_GetFunction(const char *name))();
 void (*T5_Pluto_ApiFunction(const char *name))();
 struct scr_entref_t;
 void (*T5_Pluto_ApiMethod(const char *name))(scr_entref_t);
+// SV_AddTestClient: a name (and clan tag) from bots.txt, false if there is none.
+bool T5_Pluto_BotName(char *name, int nameSize, char *clan, int clanSize, const char *const *inUse, int inUseCount);
 // SV_AddTestClient: a new bot starts under the bot AI, with no script control.
 void T5_Pluto_BotConnect(int clientNum);
 // SV_UpdateBots: the usercmd a bot plays this frame, as its script controls set it.

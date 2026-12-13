@@ -3564,7 +3564,16 @@ gentity_s *__cdecl SV_AddTestClient()
     else
     {
         Primary = Com_ControllerIndexes_GetPrimary();
-        if (SV_BotNameRandomFriend(Primary, friendName, 32))
+        // T5Jool: names (and clan tags) from bots.txt, as on Plutonium
+        char t5Clan[32] = "3arc";
+        const char *t5InUse[64];
+        int t5Players = 0;
+        for (int c = 0; c < com_maxclients->current.integer && c < 64; ++c)
+            if (svs.clients[c].header.state)
+                t5InUse[t5Players++] = svs.clients[c].name;
+        if (T5_Pluto_BotName(friendName, 32, t5Clan, sizeof(t5Clan), t5InUse, t5Players))
+            name = friendName;
+        else if (SV_BotNameRandomFriend(Primary, friendName, 32))
             name = friendName;
         else
             name = SV_BotNameRandom();
@@ -3573,8 +3582,9 @@ gentity_s *__cdecl SV_AddTestClient()
         sprintf(
             file,
             "connect \"\\cg_predictItems\\1\\cl_punkbuster\\0\\cl_anonymous\\0\\color\\4\\head\\default\\model\\multi\\snaps\\2"
-            "0\\rate\\5000\\name\\%s\\clanAbbrev\\3arc\\bdOnlineUserID\\%s\\protocol\\%d\\qport\\%d\"",
+            "0\\rate\\5000\\name\\%s\\clanAbbrev\\%s\\bdOnlineUserID\\%s\\protocol\\%d\\qport\\%d\"",
             name,
+            t5Clan,
             xuidStr,
             1044,
             botport + 1);

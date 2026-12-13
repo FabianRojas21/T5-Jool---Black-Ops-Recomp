@@ -83,7 +83,7 @@ The rest of Plutonium T5's functions work as on Plutonium (see its [script refer
 | Random | `registerRandomSystem()`, `randomIntSystem()`, `randomIntRangeSystem()`, `randomFloatSystem()`, `randomFloatRangeSystem()`, `randomSystemCurrent()`, `randomSystemInitial()`, `randomSystemExists()`, `randomSystems()` |
 | Other | `getCallStack()`, `getIdentifier()`, `cmdExec()`, `say()`; `cylinder()`, `playRumbleOnPosition()`, `playRumbleLoopOnPosition()`, `stopAllRumbles()` do nothing |
 
-In the campaign and Zombies a bot stands still until a script drives it with `botMovement()` & co, as on Plutonium.
+In the campaign and Zombies a bot stands still until a script drives it with `botMovement()` & co, as on Plutonium. Bot names (and clan tags) come from `bots.txt` in the game folder (or `storage/t5/`), one `Name,Clan` per line, as on Plutonium. Scripts in `scripts/` itself load in every mode, as on Plutonium.
 
 Everything else is the standard Black Ops scripting language. The game's own functions (`iPrintLnBold`, `setDvar`, `getPlayers`, `waittill` and so on) work as on PC.
 

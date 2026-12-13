@@ -194,7 +194,10 @@ std::vector<std::string> Missing(const std::string &text)
         if (e == std::string::npos) break;
         std::string inc = c.substr(b, e - b);
         inc.erase(std::remove_if(inc.begin(), inc.end(), [](char ch) { return isspace((unsigned char)ch); }), inc.end());
-        Defined(Code(IncludeText(inc)), defined);
+        const std::string incText = IncludeText(inc);
+        if (incText.empty())
+            return {};   // an #include it cannot read: no way to tell, the compiler decides
+        Defined(Code(incText), defined);
     }
     static const std::set<std::string> kWords = { "if", "while", "for", "foreach", "switch", "return", "wait",
         "waittill", "waittillmatch", "waittillframeend", "notify", "endon", "thread", "childthread", "case", "else",
@@ -237,14 +240,14 @@ std::vector<std::string> Folders()
     std::vector<std::string> out;
 #ifdef KISAK_SP
     const bool zombies = Dvar_GetInt("zombiemode") != 0;
-    out = { "scripts/sp" };
+    out = { "scripts", "scripts/sp" };
     if (zombies)
         out.insert(out.end(), { "scripts/sp/zom", "scripts/zm" });
     const size_t modes = out.size();
     for (size_t i = 0; i < modes; ++i)
         out.push_back(out[i] + "/" + map);
 #else
-    out = { "scripts/mp", "scripts/mp/" + map };
+    out = { "scripts", "scripts/mp", "scripts/mp/" + map };
 #endif
     return out;
 }
@@ -496,6 +499,47 @@ void T5_Pluto_ScriptsLoaded(int inst)
         found += handle != 0;
     }
     Com_Printf(23, "[t5] getFunction: %d of %d functions found in this level\n", found, (int)s_wanted.size());
+}
+
+// Bot names, as Plutonium takes them: bots.txt in the game folder (or storage/t5), "Name" or "Name,Clan" per
+// line, one picked at random among those not already playing.
+bool T5_Pluto_BotName(char *name, int nameSize, char *clan, int clanSize, const char *const *inUse, int inUseCount)
+{
+    std::vector<std::pair<std::string, std::string>> names;
+    for (const std::string &root : Roots()) {
+        const std::string text = ReadText(root + "/bots.txt");
+        if (text.empty())
+            continue;
+        size_t at = 0;
+        while (at < text.size()) {
+            size_t e = text.find('\n', at);
+            if (e == std::string::npos) e = text.size();
+            std::string line = text.substr(at, e - at);
+            at = e + 1;
+            line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
+            line.erase(std::remove(line.begin(), line.end(), '"'), line.end());
+            line.erase(std::remove(line.begin(), line.end(), '\\'), line.end());
+            if (line.empty())
+                continue;
+            const size_t comma = line.find(',');
+            names.emplace_back(line.substr(0, comma), comma == std::string::npos ? "" : line.substr(comma + 1));
+        }
+        break;
+    }
+    std::vector<size_t> free;
+    for (size_t i = 0; i < names.size(); ++i) {
+        bool used = names[i].first.empty();
+        for (int u = 0; u < inUseCount && !used; ++u)
+            used = inUse[u] && !I_stricmp(inUse[u], names[i].first.c_str());
+        if (!used)
+            free.push_back(i);
+    }
+    if (free.empty())
+        return false;
+    const auto &pick = names[free[(size_t)rand() % free.size()]];
+    I_strncpyz(name, pick.first.c_str(), nameSize);
+    I_strncpyz(clan, pick.second.c_str(), clanSize);
+    return true;
 }
 
 void T5_Pluto_RunMain()

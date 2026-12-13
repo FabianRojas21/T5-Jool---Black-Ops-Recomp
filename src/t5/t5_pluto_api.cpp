@@ -118,6 +118,8 @@ const Input kInputs[] = {
     { "vehicleattack", 34 }, { "vehicleattacksecond", 35 }, { "vehiclemoveup", 36 }, { "vehiclemovedown", 37 },
     { "jam", 38 }, { "vehiclespecialability", 39 }, { "vehiclefirepickup", 40 }, { "vehicleswappickup", 41 },
     { "vehicledropdeployable", 42 }, { "vehicleboost", 43 }, { "dtp", 44 }, { "stand", -1 }, { "all", -2 },
+    // other names scripts use for the same inputs
+    { "fire", 0 }, { "use", 3 }, { "gocrouch", 9 }, { "goprone", 8 }, { "remote", 11 }, { "breath_sprint", 1 },
 };
 
 void SetBits(unsigned *b, const Input &in, bool on)
@@ -151,7 +153,10 @@ const Input *ParseAction(char *prefix, bool allowTilde)
     for (const Input &in : kInputs)
         if (!I_stricmp(s + 1, in.name))
             return &in;
-    Scr_ParamError(0, va("unknown bot action \"%s\"", s), kInst);
+    // Unknown names are ignored, as on Plutonium: bot scripts try several names per input ("+unk9"...)
+    static std::set<std::string> s_warned;
+    if (s_warned.size() < 64 && s_warned.insert(s + 1).second)
+        Com_Printf(23, "[t5] botAction: \"%s\" is not an input T5Jool knows, ignored\n", s + 1);
     return nullptr;
 }
 
@@ -185,7 +190,8 @@ void ScrBotAction(scr_entref_t entref)
     char prefix;
     const Input *in = ParseAction(&prefix, false);
     b.custom = true;
-    SetBits(b.buttons, *in, prefix == '+');
+    if (in)
+        SetBits(b.buttons, *in, prefix == '+');
 }
 
 void ScrBotStop(scr_entref_t entref)
@@ -252,6 +258,8 @@ void ScrBotButtonOverride(scr_entref_t entref)
     BotState &b = Bot(entref);
     char prefix;
     const Input *in = ParseAction(&prefix, true);
+    if (!in)
+        return;
     SetBits(b.buttons, *in, prefix == '+');
     SetBits(b.buttonsUp, *in, prefix == '-');
 }

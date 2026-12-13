@@ -2322,7 +2322,7 @@ public class LauncherActivity extends Activity {
         final boolean mp = mPlayMp;
         mPlayMp = false;
         // T5Jool 0.9: the 64-bit engine loads zones converted once to its layout (<game>/kbz)
-        ensureZones(() -> {
+        ensureZones(() -> afterOldGameClosed(0, () -> {
             Intent i = new Intent(this, GameActivity.class);
             i.putExtra(GameActivity.EXTRA_MP, mp);
             if (map != null)
@@ -2330,7 +2330,33 @@ public class LauncherActivity extends Activity {
             if (cmd != null)
                 i.putExtra("cmd", cmd);
             startActivity(i);
-        });
+        }));
+    }
+
+    /** The pid of the game's process (":game"), or -1. */
+    private int gamePid() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am != null && am.getRunningAppProcesses() != null)
+            for (ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses())
+                if (p.processName != null && p.processName.endsWith(":game"))
+                    return p.pid;
+        return -1;
+    }
+
+    /** Play while a game is still running in the background (Home, then the launcher): the engine cannot run
+     *  twice, and the new one stayed on a black screen. Close the old one first, then start. */
+    private void afterOldGameClosed(int tries, Runnable start) {
+        int pid = gamePid();
+        if (pid < 0 || tries >= 50) {
+            T5Settings.background(this).delete();
+            start.run();
+            return;
+        }
+        if (tries == 0) {
+            android.util.Log.i("T5Jool", "closing the game left in the background (pid " + pid + ") before a new one");
+            android.os.Process.killProcess(pid);
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> afterOldGameClosed(tries + 1, start), 100);
     }
 
     // ---------------------------------------------------------------------------------- zone conversion

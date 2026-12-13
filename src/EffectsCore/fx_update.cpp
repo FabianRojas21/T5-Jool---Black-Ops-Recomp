@@ -179,7 +179,11 @@ void __cdecl FX_SpawnLoopingElems(
                                                                 + (float)((float)elemDef->spawnIntervalAtMaxWind * v9));
         }
 #ifdef T5_POSIX
-        if ( fx_density && fx_density->current.value < 0.999f )   // fewer particles: a longer interval
+        // fewer particles: a longer interval. Not for lights, and not where the longer interval would leave gaps
+        // with nothing alive (an element that lives about as long as its interval, a steady glow): the perk
+        // machines' lights blinked on and off with Effects reduced (Low preset).
+        if ( fx_density && fx_density->current.value < 0.999f && elemDef->elemType != 8 && elemDef->elemType != 9
+            && (float)intervalMsec / fx_density->current.value <= (float)elemDef->lifeSpanMsec.base )
             intervalMsec = (int)((float)intervalMsec / fx_density->current.value);
         if ( intervalMsec < 1 )
             intervalMsec = 1;
@@ -662,7 +666,8 @@ void __cdecl FX_SpawnOneShotElems(
             if ( elemDef->spawn.looping.count )
                 spawnCount += ((elemDef->spawn.looping.count + 1) * LOWORD(fx_randomTable[effect->randomSeed + 19])) >> 16;
 #ifdef T5_POSIX
-            if ( fx_density && fx_density->current.value < 0.999f && spawnCount > 1 )
+            if ( fx_density && fx_density->current.value < 0.999f && spawnCount > 1 && elemDef->elemType != 8
+                && elemDef->elemType != 9 )
             {
                 spawnCount = (int)((float)spawnCount * fx_density->current.value + 0.5f);
                 if ( spawnCount < 1 )

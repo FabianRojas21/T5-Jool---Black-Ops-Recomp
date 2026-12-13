@@ -36,3 +36,17 @@ action rebases the current branch with `git pull --rebase origin main` before ru
 `tools/t5/build_linux.sh`. It requires Tkinter, `xdg-open` and a running systemd user manager; the
 build action uses `DXVK_NATIVE_PREFIX` from the environment or
 `/home/xnmasterxn/dxvk-native-master/usr`.
+
+The resolution field accepts the listed modes or a custom `WIDTHxHEIGHT` value. Choosing
+`Nativa del juego (config.cfg)` leaves resolution and fullscreen under the game's own configuration.
+Graphics presets include low, balanced, high, extra and in-game custom settings.
+
+The **Calibrar gráficos automáticamente** action runs seven Zombies/Kino der Toten tests at
+different resolutions and quality presets. It uses MangoHud's hidden CSV logging when available;
+otherwise it estimates repaint activity through XDamage without an overlay. XDamage is an
+approximation, not a hardware presentation counter. The average and minimum results, method and
+recommendation are recorded in `~/.config/t5jool_benchmark.log`. The launcher applies the highest
+resolution and quality combination with an average of at least 45 FPS, then sets the play limit to
+60 FPS. The game window is closed between runs, so close any existing T5Jool instance and save your
+game before starting calibration. Calibration requires an active X11 session and the XDamage
+runtime extension; MangoHud is optional.

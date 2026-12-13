@@ -48,6 +48,8 @@
 bool T5_TouchShape(int kind, float cx, float cy, float r, const float *rgba);
 int Add_Ammo(gentity_s *ent, unsigned int weaponIndex, unsigned __int8 weaponModel, int count, int fillClip);
 
+extern "C" void T5_VkCaptureSoon(int ms) __attribute__((weak));
+
 namespace
 {
 enum Page { MAIN, PLAYER, WEAPONS, GIVE, GAME, VIEW, ZOMBIES };
@@ -83,7 +85,7 @@ enum Id
     GOD, DEMIGOD, AMMO_INF, NOTARGET, NOCLIP, UFO, SPEED, HEAL, POINTS, POINTS_MAX,
     REFILL, PAP, GOLD, GO_GIVE, TAKE, GIVE_PREV, GIVE_NEXT,
     KILL_ALL, FREEZE_AI, NO_SPAWN, TIMESCALE, GRAVITY,
-    THIRD, SAVE_POS, LOAD_POS,
+    THIRD, SAVE_POS, LOAD_POS, CAPTURE,
     GO_ZOMBIES, ZM_PERK, ZM_ALL_PERKS, ZM_ROUND, ZM_POWERUP,
     GIVE_WEAPON = 1000,
 };
@@ -339,6 +341,7 @@ void Build(gentity_s *ent)
         add("Third person", OnOff(DvarOn("cg_thirdPerson")), THIRD);
         add("Save position", "", SAVE_POS);
         add("Go to saved position", s_havePos ? "" : "(none)", LOAD_POS);
+        if (T5_VkCaptureSoon) add("Capture frame (debug, Vulkan)", "", CAPTURE);
         add("Back", "", BACK);
         break;
     }
@@ -430,6 +433,10 @@ void Activate(gentity_s *ent, int id, int dir)
         return;
 #endif
     case CLOSE: s_open = false; return;
+    // after the menu has closed, so the frame is the plain view
+    case CAPTURE:
+        if (!change && T5_VkCaptureSoon) { s_open = false; T5_VkCaptureSoon(3000); Notice("Capturing a frame..."); }
+        return;
     case BACK: Go(s_page == GIVE ? WEAPONS : MAIN); return;
     case GOD: ent->flags ^= 1; return;
     case DEMIGOD: ent->flags ^= 2; return;

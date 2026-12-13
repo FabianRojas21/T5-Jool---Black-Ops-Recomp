@@ -1195,6 +1195,16 @@ static void nxVkCapInit(void)
             s_capAtMs = atof(e) * 1000.0;
 }
 
+// The Jool Menu's "Capture frame": a capture that many milliseconds from now (again and again; each overwrites the last).
+extern "C" void T5_VkCaptureSoon(int ms)
+{
+    if (s_capState == 1)
+        return;
+    s_capAtMs = nxVkNowMs() - s_startMs + (ms > 0 ? ms : 0);
+    s_capState = 0;
+    VKLOG("frame capture requested, in %d ms\n", ms);
+}
+
 static std::string s_capDrawLog;   // one line per draw of the captured frame: shaders, textures, vertex layout
 
 static float nxVkHalf(uint16_t h);
@@ -1251,6 +1261,9 @@ static void nxVkCapDraw(NxVkTexture **use, unsigned mask)
                              : t->vf.intz ? " intz" : t->vf.depth ? " depth" : "";
             snprintf(b, sizeof(b), " | s%u %ux%ux%u fmt%d%s%s", slot, t->width, t->height, t->depth, (int)t->vf.fmt,
                      t->rtype == D3DRTYPE_VOLUMETEXTURE ? " vol" : t->faces == 6 ? " cube" : "", what);
+            o += b;
+            snprintf(b, sizeof(b), " f%lu/%lu", (unsigned long)s_samp[slot][D3DSAMP_MINFILTER],
+                     (unsigned long)s_samp[slot][D3DSAMP_MAGFILTER]);
             o += b;
             if (slot < NXVK_SAMPLERS && s_tex[slot] && s_tex[slot] != t) {
                 NxVkTexture *e = s_tex[slot];

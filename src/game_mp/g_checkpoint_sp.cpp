@@ -323,6 +323,7 @@ bool G_CheckpointCommit_SP(int id){
     if(requestedName=="manual")SV_GameSendServerCommand(-1,SV_CMD_RELIABLE,va("g \"%cCheckpoint saved\"",21));return true;
 }
 bool G_CheckpointSaveSuccessful_SP(){return enabled&&enabled->current.enabled&&lastSaveSuccessful&&!requestPending;}
+int G_CheckpointRestoreLevelTime_SP(){return restoreLevelTime;}
 bool G_CheckpointRecentlyLoaded_SP(){return loadedWallTime&&static_cast<unsigned>(Sys_Milliseconds())-loadedWallTime<5000u;}
 bool G_CheckpointTryLoad_SP(){
     if(restoreQueued)return true;

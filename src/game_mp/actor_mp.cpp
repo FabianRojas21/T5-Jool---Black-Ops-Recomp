@@ -1,4 +1,7 @@
 #ifdef T5_POSIX
+#ifdef KISAK_SP
+#include "g_checkpoint_sp.h"
+#endif
 #include <t5/t5_stats.h>
 #endif
 #include "actor_mp.h"
@@ -4237,6 +4240,44 @@ void __fastcall Actor_HandleInvalidPath(actor_s *self)
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp", 3607, 0, "%s", "self") )
         __debugbreak();
     self->pathWaitTime = level.time + 500;
+#ifdef KISAK_SP
+    // T5Jool: after a checkpoint restore one AI at a time keeps failing to find its path. Its state, once per
+    // AI and restore, to find which restored field leaves it stuck.
+    if ( G_CheckpointRestoreLevelTime_SP() >= 0 )
+    {
+        static int s_loggedFor[MAX_GENTITIES];
+        static int s_restore = -1;
+        if ( s_restore != G_CheckpointRestoreLevelTime_SP() )
+        {
+            s_restore = G_CheckpointRestoreLevelTime_SP();
+            memset(s_loggedFor, 0, sizeof(s_loggedFor));
+        }
+        const int num = self->ent->s.number;
+        if ( num >= 0 && num < MAX_GENTITIES && ++s_loggedFor[num] == 4 )
+        {
+            pathnode_t *nearest = Sentient_NearestNode(self->sentient);
+            int links = 0, cut = 0;
+            if ( nearest )
+                for ( int i = 0; i < nearest->dynamic.wLinkCount; ++i )
+                {
+                    ++links;
+                    if ( nearest->constant.Links[i].disconnectCount )
+                        ++cut;
+                }
+            const pathnode_t *goal = self->codeGoal.node;
+            Com_Printf(15,
+                "CHECKPOINT_AI_PATH {\"entity\":%d,\"team\":%d,\"origin\":[%.1f,%.1f,%.1f],\"goal\":[%.1f,%.1f,%.1f],"
+                "\"radius\":%.1f,\"goal_node\":%d,\"nearest\":%d,\"nearest_owner\":%d,\"links\":%d,\"cut\":%d,"
+                "\"since_restore\":%d}\n",
+                num, (int)self->sentient->eTeam, self->ent->r.currentOrigin[0], self->ent->r.currentOrigin[1],
+                self->ent->r.currentOrigin[2], self->codeGoal.pos[0], self->codeGoal.pos[1], self->codeGoal.pos[2],
+                self->codeGoal.radius, goal ? (int)Path_ConvertNodeToIndex(goal) : -1,
+                nearest ? (int)Path_ConvertNodeToIndex(nearest) : -1,
+                nearest && nearest->dynamic.pOwner.isDefined() ? (int)nearest->dynamic.pOwner.number - 1 : -1, links, cut,
+                level.time - G_CheckpointRestoreLevelTime_SP());
+        }
+    }
+#endif
     if ( !self->useMeleeAttackSpot )
     {
         Actor_TeamMoveBlocked(self);

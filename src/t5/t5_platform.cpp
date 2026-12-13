@@ -127,3 +127,6 @@ bool UI_NX_EditText(const UiNxTextRequest &request, char *out, size_t outSize)
     return false;
 #endif
 }
+#ifndef __ANDROID__
+bool T5_TouchShape(int, float, float, float, const float *) { return false; }
+#endif

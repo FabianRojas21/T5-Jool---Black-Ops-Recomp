@@ -8,6 +8,7 @@
 // of play and at each map change; the launcher only reads the file.
 #include "t5_stats.h"
 
+#include <clientscript/cscr_compiler.h>
 #include <clientscript/cscr_main.h>
 #include <clientscript/cscr_stringlist.h>
 #include <clientscript/cscr_variable.h>
@@ -90,7 +91,9 @@ void Save()
 // level.round_number of the Zombies scripts, or 0
 int ZombiesRound()
 {
-    const unsigned name = SL_FindString("round_number", SCRIPTINSTANCE_SERVER);
+    // script object fields are named by canonical string, not by the string id
+    const unsigned str = SL_FindString("round_number", SCRIPTINSTANCE_SERVER);
+    const unsigned name = str ? gScrCompilePub[SCRIPTINSTANCE_SERVER].canonicalStrings[str] : 0;
     if (!name)
         return 0;
     const unsigned id = FindVariable(SCRIPTINSTANCE_SERVER, gScrVarPub[SCRIPTINSTANCE_SERVER].levelId, name);

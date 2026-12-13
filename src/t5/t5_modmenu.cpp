@@ -29,6 +29,7 @@
 #include <server_mp/sv_init_mp.h>
 #include <win32/win_shared.h>
 #ifdef KISAK_SP
+#include <clientscript/cscr_compiler.h>
 #include <clientscript/cscr_main.h>
 #include <clientscript/cscr_stringlist.h>
 #include <clientscript/cscr_variable.h>
@@ -228,12 +229,17 @@ void Queue(JobKind kind, int arg)
         s_jobsIn.push_back({ kind, arg });
 }
 
+// Script object fields are named by canonical string (as the compiler emits them), not by the string id: by
+// string id the lookup never found level.round_number ("this map has no round counter").
 unsigned LevelField(const char *name)
 {
     const unsigned str = SL_FindString(name, SCRIPTINSTANCE_SERVER);
     if (!str)
         return 0;
-    return FindVariable(SCRIPTINSTANCE_SERVER, gScrVarPub[SCRIPTINSTANCE_SERVER].levelId, str);
+    const unsigned canonical = gScrCompilePub[SCRIPTINSTANCE_SERVER].canonicalStrings[str];
+    if (!canonical)
+        return 0;
+    return FindVariable(SCRIPTINSTANCE_SERVER, gScrVarPub[SCRIPTINSTANCE_SERVER].levelId, canonical);
 }
 int LevelInt(const char *name, int fallback)
 {

@@ -554,6 +554,29 @@ std::string LowerStr(std::string s)
     return s;
 }
 
+// Fields of script objects (level, structs) are named by canonical string, not by the plain string id.
+unsigned Canonical(const char *name)
+{
+    const unsigned str = SL_FindLowercaseString(name, kInst);
+    return str ? gScrCompilePub[kInst].canonicalStrings[str] : 0;
+}
+
+const char *CanonicalName(unsigned canonical)
+{
+    static std::vector<unsigned> s_reverse;   // canonical -> string id
+    static unsigned s_count = ~0u;
+    if (s_count != gScrVarPub[kInst].canonicalStrCount) {
+        s_count = gScrVarPub[kInst].canonicalStrCount;
+        s_reverse.assign(s_count + 1, 0);
+        for (unsigned str = 1; str < 0x10000; ++str) {
+            const unsigned c = gScrCompilePub[kInst].canonicalStrings[str];
+            if (c && c <= s_count)
+                s_reverse[c] = str;
+        }
+    }
+    return canonical < s_reverse.size() && s_reverse[canonical] ? SL_ConvertToString(s_reverse[canonical], kInst) : nullptr;
+}
+
 unsigned ObjectParam(unsigned index)
 {
     if (Scr_GetType(index, kInst) != VAR_POINTER)
@@ -587,17 +610,17 @@ void ScrGetStructKeys()
     const unsigned obj = ObjectParam(0);
     Scr_MakeArray(kInst);
     for (unsigned id = FindFirstSibling(kInst, obj); id; id = FindNextSibling(kInst, id)) {
-        const unsigned name = GetVariableName(kInst, id);
-        if (!name || name >= 0x10000)
+        const char *name = CanonicalName(GetVariableName(kInst, id));
+        if (!name)
             continue;
-        Scr_AddString(SL_ConvertToString(name, kInst), kInst);
+        Scr_AddString(name, kInst);
         Scr_AddArray(kInst);
     }
 }
 
 unsigned MemberId(unsigned obj, unsigned nameIndex)
 {
-    const unsigned name = SL_FindLowercaseString(Scr_GetString(nameIndex, kInst), kInst);
+    const unsigned name = Canonical(Scr_GetString(nameIndex, kInst));
     return name ? FindVariable(kInst, obj, name) : 0;
 }
 
@@ -614,7 +637,7 @@ void ScrStructGet()
 void ScrStructRemove()
 {
     const unsigned obj = ObjectParam(0);
-    const unsigned name = SL_FindLowercaseString(Scr_GetString(1, kInst), kInst);
+    const unsigned name = Canonical(Scr_GetString(1, kInst));
     if (name && FindVariable(kInst, obj, name))
         RemoveVariable(kInst, obj, name);
 }
@@ -622,13 +645,10 @@ void ScrStructRemove()
 // The engine field of an entity class (gScrClassMap): its offset, or -1.
 int FieldOffset(unsigned classnum, const char *name)
 {
-    const unsigned str = SL_FindLowercaseString(name, kInst);
-    if (!str || classnum >= 6 || !gScrClassMap[kInst])
+    if (classnum >= 6 || !gScrClassMap[kInst] || !SL_FindLowercaseString(name, kInst))
         return -1;
-    const unsigned fieldId = FindArrayVariable(kInst, gScrClassMap[kInst][classnum].id, str);
-    if (!fieldId)
-        return -1;
-    return (int)gScrVarGlob[kInst].variableList[fieldId + 0x8000].u.next;
+    std::string lower = LowerStr(name);
+    return Scr_GetOffset(classnum, (char *)lower.c_str(), kInst);
 }
 
 void ScrGetField(scr_entref_t entref)
@@ -655,12 +675,16 @@ void ScrGetFieldKeys(scr_entref_t entref)
     Scr_MakeArray(kInst);
     if (entref.classnum >= 6 || !gScrClassMap[kInst])
         return;
+    // each field is in the class map twice, by canonical string and by string: list the plain ones
     const unsigned map = gScrClassMap[kInst][entref.classnum].id;
+    std::set<std::string> names;
     for (unsigned id = FindFirstSibling(kInst, map); id; id = FindNextSibling(kInst, id)) {
         const unsigned name = GetVariableName(kInst, id);
-        if (!name || name >= 0x10000)
-            continue;
-        Scr_AddString(SL_ConvertToString(name, kInst), kInst);
+        if (name && name < 0x10000)
+            names.insert(SL_ConvertToString(name, kInst));
+    }
+    for (const std::string &n : names) {
+        Scr_AddString(n.c_str(), kInst);
         Scr_AddArray(kInst);
     }
 }

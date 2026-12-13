@@ -16,10 +16,7 @@ from tkinter.scrolledtext import ScrolledText
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEVICE = Path("/dev/disk/by-uuid/B8363BE3363BA0F4")
-MOUNT_POINT = Path("/media/xnmasterxn/B8363BE3363BA0F4")
-GAME_SUBDIRECTORY = Path("Program Files (x86)") / "Call of Duty Black Ops"
-EXPECTED_GAME_DIRECTORY = MOUNT_POINT / GAME_SUBDIRECTORY
+GAME_DIRECTORY = Path.home() / "Games" / "BlackOps"
 DXVK_DEFAULT = "/home/xnmasterxn/dxvk-native-master/usr"
 BUILD_SCRIPT = ROOT / "tools/t5/build_linux.sh"
 CONFIG_PATH = Path.home() / ".config" / "t5jool_launcher.json"
@@ -30,10 +27,36 @@ EXECUTABLES = {
 RESOLUTIONS = ("1920x1080", "1600x900", "1280x720")
 FPS_LIMITS = ("60", "90", "120")
 MEMORY_LIMITS = {
-    "4 GB": ("4G", "3.5G"),
-    "4.5 GB": ("4.5G", "4G"),
-    "5 GB": ("5G", "4.5G"),
+    "4.0G": ("4.0G", "3.5G"),
+    "4.5G": ("4.5G", "4.0G"),
+    "5.0G": ("5.0G", "4.5G"),
+    "Sin límite": None,
 }
+GRAPHICS_QUALITIES = {
+    "Fluido (Intel UHD)": (
+        "+set", "r_aaSamples", "1",
+        "+set", "r_picmip_manual", "1",
+        "+set", "r_picmip", "2",
+        "+set", "sm_enable", "0",
+        "+set", "r_specular", "0",
+        "+set", "r_distortion", "0",
+    ),
+    "Equilibrado": (
+        "+set", "r_aaSamples", "1",
+        "+set", "r_picmip_manual", "1",
+        "+set", "r_picmip", "1",
+        "+set", "sm_enable", "0",
+    ),
+    "Alto": (
+        "+set", "r_aaSamples", "1",
+        "+set", "r_picmip_manual", "1",
+        "+set", "r_picmip", "0",
+    ),
+}
+DXVK_OPTIONS = (
+    "dxvk.numCompilerThreads = 2",
+    "d3d9.maxFrameLatency = 1",
+)
 NO_MOD = "Ninguno"
 DEFAULT_SETTINGS = {
     "mode": "Zombies / Campaña",
@@ -42,7 +65,8 @@ DEFAULT_SETTINGS = {
     "fov": 95,
     "fullscreen": True,
     "mod": NO_MOD,
-    "memory_limit": "4.5 GB",
+    "memory_limit": "4.5G",
+    "graphics_quality": "Fluido (Intel UHD)",
     "connect": "",
 }
 
@@ -72,13 +96,14 @@ def load_settings():
     if not isinstance(saved, dict):
         return settings, "La configuración guardada no tiene un formato válido; se usarán los valores predeterminados."
 
-    for key in ("mode", "resolution", "fps", "memory_limit"):
+    for key in ("mode", "resolution", "fps", "memory_limit", "graphics_quality"):
         value = saved.get(key)
         choices = {
             "mode": EXECUTABLES,
             "resolution": RESOLUTIONS,
             "fps": FPS_LIMITS,
             "memory_limit": MEMORY_LIMITS,
+            "graphics_quality": GRAPHICS_QUALITIES,
         }[key]
         if isinstance(value, str) and value in choices:
             settings[key] = value
@@ -134,49 +159,29 @@ def save_settings(settings):
         raise
 
 
-def mounted_device_target():
-    findmnt = shutil.which("findmnt")
-    if not findmnt:
-        return None
-    result = subprocess.run(
-        [findmnt, "--noheadings", "--output", "TARGET", "--source", str(DEVICE)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode == 0 and result.stdout.strip():
-        return Path(result.stdout.strip())
-    if result.returncode == 1:
-        return None
-    raise LauncherError(result.stderr.strip() or "No se pudo consultar el punto de montaje.")
-
-
 def ensure_game_directory(log):
-    if not DEVICE.exists():
-        raise LauncherError(f"No se encontró la partición del juego: {DEVICE}")
+    if not GAME_DIRECTORY.is_dir():
+        raise LauncherError(
+            f"No se encontró la carpeta del juego: {GAME_DIRECTORY}\n"
+            "Copia o enlaza los archivos del juego a ~/Games/BlackOps."
+        )
+    log(f"Usando carpeta del juego: {GAME_DIRECTORY}")
+    return GAME_DIRECTORY
 
-    mount_target = mounted_device_target()
-    if mount_target is None:
-        udisksctl = shutil.which("udisksctl")
-        if not udisksctl:
-            raise LauncherError("No se encontró udisksctl; no se puede montar la partición.")
-        command = [udisksctl, "mount", "-b", str(DEVICE)]
-        log("$ " + shlex.join(command))
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-        if result.stdout.strip():
-            log(result.stdout.strip())
-        if result.stderr.strip():
-            log(result.stderr.strip())
-        mount_target = mounted_device_target()
-        if result.returncode != 0 and mount_target is None:
-            raise LauncherError("Falló el montaje de la partición NTFS.")
 
-    game_directory = (
-        mount_target / GAME_SUBDIRECTORY if mount_target else EXPECTED_GAME_DIRECTORY
-    )
-    if not game_directory.is_dir():
-        raise LauncherError(f"No se encontró la carpeta del juego: {game_directory}")
-    return game_directory
+def ensure_dxvk_config(game_directory, log):
+    config_path = game_directory / "dxvk.conf"
+    try:
+        existing = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+        lines = existing.splitlines()
+        for option in DXVK_OPTIONS:
+            key = option.partition("=")[0].strip()
+            lines = [line for line in lines if line.partition("=")[0].strip() != key]
+        lines.extend(DXVK_OPTIONS)
+        config_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise LauncherError(f"No se pudo crear o actualizar {config_path}: {exc}") from exc
+    log(f"DXVK: configuración guardada en {config_path}")
 
 
 def validate_connect_target(value):
@@ -227,14 +232,15 @@ class T5JoolLauncher:
         self.fov = tk.StringVar(value=str(self.settings["fov"]))
         self.mod = tk.StringVar(value=self.settings["mod"])
         self.memory_limit = tk.StringVar(value=self.settings["memory_limit"])
+        self.graphics_quality = tk.StringVar(value=self.settings["graphics_quality"])
         self.connect = tk.StringVar(value=self.settings["connect"])
         self.status = tk.StringVar(value="Listo")
-        self.mount_status = tk.StringVar(value="Comprobando disco del juego…")
+        self.game_directory_status = tk.StringVar(value=str(GAME_DIRECTORY))
         self.mod_values = [NO_MOD]
         self.save_callback = None
         self.last_save_error = None
         self.logo_image = None
-        self._refresh_mount_status()
+        self._refresh_game_directory_status()
 
         self.configure_style()
         self.build_ui()
@@ -246,29 +252,24 @@ class T5JoolLauncher:
             self.fov,
             self.mod,
             self.memory_limit,
+            self.graphics_quality,
             self.connect,
         ):
             variable.trace_add("write", self.schedule_save)
-        if self.mount_target:
-            self.refresh_mods(self.mount_target / GAME_SUBDIRECTORY)
+        if GAME_DIRECTORY.is_dir():
+            self.refresh_mods(GAME_DIRECTORY)
         for warning in self.startup_warnings:
             self.append_log("AVISO: " + warning)
-        if not self.mount_target:
-            self.append_log("Partición NTFS sin montar. Se montará automáticamente al iniciar o abrir la carpeta.")
+        if not GAME_DIRECTORY.is_dir():
+            self.append_log(
+                f"Carpeta del juego no encontrada: {GAME_DIRECTORY}. "
+                "La partición NTFS ya no se monta automáticamente."
+            )
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
-    def _refresh_mount_status(self):
-        try:
-            self.mount_target = mounted_device_target()
-        except LauncherError as exc:
-            self.mount_target = None
-            self.startup_warnings.append(str(exc))
-        if self.mount_target:
-            self.mount_status.set(f"DISCO MONTADO  ·  {self.mount_target}")
-        elif DEVICE.exists():
-            self.mount_status.set("DISCO SIN MONTAR  ·  se montará cuando lo necesites")
-        else:
-            self.mount_status.set("DISCO NO DISPONIBLE  ·  comprueba el volumen NTFS")
+    def _refresh_game_directory_status(self):
+        state = "DISPONIBLE" if GAME_DIRECTORY.is_dir() else "NO ENCONTRADA"
+        self.game_directory_status.set(f"{state}  ·  {GAME_DIRECTORY}")
 
     def configure_style(self):
         self.root.title("T5Jool - Linux")
@@ -330,7 +331,7 @@ class T5JoolLauncher:
 
         mount_card = self._card(outer)
         mount_card.pack(fill="x", pady=(0, 12))
-        tk.Label(mount_card, textvariable=self.mount_status, bg=PANEL, fg=MUTED, anchor="w",
+        tk.Label(mount_card, textvariable=self.game_directory_status, bg=PANEL, fg=MUTED, anchor="w",
                  font=("TkFixedFont", 9)).pack(fill="x", padx=14, pady=10)
 
         mode_panel = self._card(outer, "MODO DE JUEGO")
@@ -393,11 +394,19 @@ class T5JoolLauncher:
             state="readonly",
         ).grid(row=3, column=3, sticky="ew", padx=(0, 14), pady=8)
 
+        ttk.Label(options, text="Calidad gráfica").grid(row=4, column=0, sticky="w", padx=(14, 8), pady=8)
+        ttk.Combobox(
+            options,
+            textvariable=self.graphics_quality,
+            values=tuple(GRAPHICS_QUALITIES),
+            state="readonly",
+        ).grid(row=4, column=1, columnspan=3, sticky="ew", padx=(0, 14), pady=8)
+
         ttk.Label(options, text="Conexión directa LAN  ·  IPv4 o IPv4:puerto").grid(
-            row=4, column=0, columnspan=4, sticky="w", padx=14, pady=(10, 4)
+            row=5, column=0, columnspan=4, sticky="w", padx=14, pady=(10, 4)
         )
         ttk.Entry(options, textvariable=self.connect).grid(
-            row=5, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
+            row=6, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
         )
 
         actions = tk.Frame(outer, bg=BACKGROUND)
@@ -537,6 +546,7 @@ class T5JoolLauncher:
             "fullscreen": self.fullscreen.get(),
             "mod": self.mod.get(),
             "memory_limit": self.memory_limit.get(),
+            "graphics_quality": self.graphics_quality.get(),
             "connect": self.connect.get().strip(),
         }
 
@@ -613,6 +623,8 @@ class T5JoolLauncher:
                 )
             if not shutil.which("systemd-run"):
                 raise LauncherError("No se encontró systemd-run; no se puede aplicar el límite de memoria.")
+            if self.graphics_quality.get() not in GRAPHICS_QUALITIES:
+                raise LauncherError("La calidad gráfica seleccionada no es válida.")
             if self.mod.get() != NO_MOD and (
                 not self.mod.get()
                 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for char in self.mod.get())
@@ -634,49 +646,56 @@ class T5JoolLauncher:
             "connect": connect,
             "mod": self.mod.get(),
             "memory_limit": self.memory_limit.get(),
+            "graphics_quality": self.graphics_quality.get(),
         }
 
         def action(log):
             game_directory = ensure_game_directory(log)
+            ensure_dxvk_config(game_directory, log)
             if settings["mod"] != NO_MOD:
                 mod_file = game_directory / "mods" / settings["mod"] / "mod.ff"
                 if not mod_file.is_file():
                     raise LauncherError(f"No se encontró el archivo del mod seleccionado: {mod_file}")
                 self.root.after(0, self.refresh_mods, game_directory)
-            self.root.after(0, self._refresh_mount_status)
-            memory_max, memory_high = MEMORY_LIMITS[settings["memory_limit"]]
+            self.root.after(0, self._refresh_game_directory_status)
             command = [
                 shutil.which("systemd-run"),
                 "--user",
                 "--scope",
-                "-p",
-                f"MemoryMax={memory_max}",
-                "-p",
-                f"MemoryHigh={memory_high}",
-                "--",
-                str(settings["executable"]),
-                "+set",
-                "fs_basepath",
-                str(game_directory),
-                "+set",
-                "r_mode",
-                settings["resolution"],
-                "+set",
-                "r_fullscreen",
-                "1" if settings["fullscreen"] else "0",
-                "+set",
-                "com_maxfps",
-                settings["fps"],
-                "+set",
-                "cg_fov_default",
-                str(settings["fov"]),
             ]
+            memory_properties = MEMORY_LIMITS[settings["memory_limit"]]
+            if memory_properties is not None:
+                memory_max, memory_high = memory_properties
+                command.extend(["-p", f"MemoryMax={memory_max}", "-p", f"MemoryHigh={memory_high}"])
+            command.extend(
+                [
+                    "--",
+                    str(settings["executable"]),
+                    "+set",
+                    "fs_basepath",
+                    str(game_directory),
+                    "+set",
+                    "r_mode",
+                    settings["resolution"],
+                    "+set",
+                    "r_fullscreen",
+                    "1" if settings["fullscreen"] else "0",
+                    "+set",
+                    "com_maxfps",
+                    settings["fps"],
+                    "+set",
+                    "cg_fov_default",
+                    str(settings["fov"]),
+                    *GRAPHICS_QUALITIES[settings["graphics_quality"]],
+                ]
+            )
             if settings["mod"] != NO_MOD:
                 command.extend(["+set", "fs_game", "mods/" + settings["mod"]])
             if settings["connect"]:
                 command.extend(["+connect", settings["connect"]])
             env = os.environ.copy()
             env["BO1_GAME_DIR"] = str(game_directory)
+            env["DXVK_CONFIG_FILE"] = str(game_directory / "dxvk.conf")
             run_command(command, ROOT, env, log)
 
         self.run_background("Iniciando juego...", action)
@@ -689,8 +708,9 @@ class T5JoolLauncher:
 
         def action(log):
             game_directory = ensure_game_directory(log)
+            ensure_dxvk_config(game_directory, log)
             self.root.after(0, self.refresh_mods, game_directory)
-            self.root.after(0, self._refresh_mount_status)
+            self.root.after(0, self._refresh_game_directory_status)
             run_command([xdg_open, str(game_directory)], game_directory, os.environ.copy(), log)
 
         self.run_background("Abriendo carpeta...", action)

@@ -1583,6 +1583,16 @@ void __cdecl FX_DrawSpotLight(FxSystem *system)
         __debugbreak();
     }
     FX_BeginIteratingOverEffects_Cooperative(system);
+    {
+        // T5Jool: a spot light effect with no live spot light element draws no light (the dark flashlight hunt).
+        static bool s_noElem;
+        if ( !s_noElem && system->shared->activeSpotLightEffectCount > 0 && system->shared->activeSpotLightElemCount <= 0 )
+        {
+            s_noElem = true;
+            const FxEffectDef *d = FX_EffectFromHandle(system, system->shared->activeSpotLightEffectHandle)->effect.def;
+            Com_Printf(8, "[t5] spot light effect %s is active with no spot light element\n", d && d->name ? d->name : "?");
+        }
+    }
     if ( system->shared->activeSpotLightElemCount > 0 )
     {
         if ( system->shared->activeSpotLightEffectCount != 1

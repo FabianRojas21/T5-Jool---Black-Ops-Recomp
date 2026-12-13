@@ -1045,10 +1045,30 @@ unsigned int __cdecl FX_SpawnEffect(
         && (!system->extraCameraPre.isValid || FX_CullEffectForSpawn(&system->extraCameraPre, remoteDef, origin))
         && FX_CullEffectForSpawn(&system->cameraPrev, remoteDef, origin) )
     {
+        // T5Jool: the flashlight is a spot light effect; say when one is dropped, to find a dark flashlight.
+        static int s_spotCulled;
+        if ( s_spotCulled < 4 && FX_IsSpotLightEffect(system, remoteDef) )
+        {
+            ++s_spotCulled;
+            Com_Printf(8, "[t5] spot light effect %s: culled at spawn\n", remoteDef->name ? remoteDef->name : "?");
+        }
         return 0;
     }
 
     isSpotLightEffect = FX_IsSpotLightEffect(system, remoteDef);
+    if ( isSpotLightEffect )
+    {
+        static int s_spotLogged;
+        if ( s_spotLogged < 8 )
+        {
+            ++s_spotLogged;
+            const bool ok = FX_CanAllocSpotLightEffect(system);
+            const FxEffectDef *active = ok ? NULL
+                : FX_EffectFromHandle(system, system->shared->activeSpotLightEffectHandle)->effect.def;
+            Com_Printf(8, "[t5] spot light effect %s: %s%s\n", remoteDef->name ? remoteDef->name : "?",
+                       ok ? "spawned" : "refused, one already active: ", active && active->name ? active->name : "");
+        }
+    }
     if ( !isSpotLightEffect || FX_CanAllocSpotLightEffect(system) )
     {
         allocIndex = _InterlockedExchangeAdd(&system->shared->firstFreeEffect, 1u);

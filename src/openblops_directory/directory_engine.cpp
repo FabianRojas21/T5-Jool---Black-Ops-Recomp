@@ -69,7 +69,10 @@ uint64_t mergedFrom = ~0ull;
 // game ports; a host answers with the same JSON it sends to the directories.
 // LAN rows are listed first (merged dir index kLan) and joined directly.
 constexpr int kLan = kDirs;
-constexpr unsigned short kLanPortFirst = 3074, kLanPorts = 6;
+constexpr unsigned short kLanPortFirst = 3074, kLanPorts = 10;
+constexpr int kLanQueryBursts = 5;
+constexpr uint64_t kLanQueryIntervalMs = 250;
+constexpr uint64_t kLanSearchDurationMs = 2500;
 struct LanGame
 {
     Row row;
@@ -407,19 +410,22 @@ void StartLanSearch(uint64_t now)
     lanQueryAt = now;
     lanSearching = true;
     SendLanQuery();
-    Com_Printf(14, "Directory LAN: searching the local network\n");
+    Com_Printf(14, "Directory LAN: searching UDP ports %u-%u on the local network\n",
+               (unsigned)kLanPortFirst, (unsigned)(kLanPortFirst + kLanPorts - 1));
 }
-// Broadcasts can be lost on Wi-Fi: ask three times, then stop after 2.5 s.
+// Broadcasts can be lost on Wi-Fi: retry promptly while keeping the existing scan window.
 void LanSearchFrame(uint64_t now)
 {
     if (!lanSearching)
         return;
-    if (lanQueriesSent < 3 && now - lanQueryAt >= uint64_t(600 * lanQueriesSent))
+    if (lanQueriesSent < kLanQueryBursts &&
+        now - lanQueryAt >= kLanQueryIntervalMs * uint64_t(lanQueriesSent))
         SendLanQuery();
-    if (now - lanQueryAt >= 2500)
+    if (now - lanQueryAt >= kLanSearchDurationMs)
     {
         lanSearching = false;
-        Com_Printf(14, "Directory LAN: %d game(s) on the local network\n", int(lanGames.size()));
+        Com_Printf(14, "Directory LAN: %d game(s) found after %d broadcast(s)\n",
+                   int(lanGames.size()), lanQueriesSent);
     }
 }
 void LanAnswerReceived(const Endpoint &from, const std::string &bytes, uint64_t now)

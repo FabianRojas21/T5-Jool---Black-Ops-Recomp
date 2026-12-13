@@ -3652,6 +3652,9 @@ void __cdecl CG_Init(int localClientNum, int serverMessageNum, int serverCommand
     R_WaterSimulationRestart();
 #ifdef KISAK_SP
     R_InitFlashLightDef_SP();
+    // T5Jool: the player's flashlight is a dvar the level's script turns on; a new level starts without it (it
+    // stayed on into the main menu after Project Nova). A checkpoint restores it with the other dvars, after this.
+    Dvar_SetIntByName("r_enableFlashlight", 0);
 #endif
     R_InitPrimaryLights(cgameGlob->refdef.primaryLights);
     R_ClearShadowedPrimaryLightHistory(localClientNum);

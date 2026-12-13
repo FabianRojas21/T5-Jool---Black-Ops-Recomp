@@ -1050,7 +1050,10 @@ static void R_AddSpotLightToSceneImpl(
     /* spotlight type */
     light->type = 2;
     light->exponent = 1;
-    light->canUseShadowMap = player ? r_flashLightShadows->current.enabled : 1;
+    // T5Jool: no shadow map. The shadow casters of a spot light that is not a map light were not in the
+    // decompile (only primary lights get theirs), so its shadow map held whatever was left there: the flashlight
+    // lit only the top half of its circle, cut straight across at the crosshair.
+    light->canUseShadowMap = 0;
     light->spotShadowIndex = -1;
 
     range = r_flashLightRange->current.value;

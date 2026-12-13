@@ -3097,8 +3097,9 @@ void __cdecl CL_AllocatePerLocalClientMemory()
     int maxClients; // [esp+4h] [ebp-8h]
 
 #ifdef KISAK_SP
+    // T5Jool: Zombies solo too, so that scripts can add bots (addTestClient; "server is full" with 1)
     maxClients = onlinegame->current.enabled || Com_IsMenuLevel(mapName)
-        || Dvar_GetBool("systemlink") ? 4 : 1;
+        || Dvar_GetBool("systemlink") || (mapName && Com_IsZombieMap(mapName)) ? 4 : 1;
 #else
     if (IsDedicatedServer())
     {

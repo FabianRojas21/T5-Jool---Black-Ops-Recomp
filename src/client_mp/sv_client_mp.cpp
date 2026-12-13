@@ -3559,6 +3559,10 @@ gentity_s *__cdecl SV_AddTestClient()
     if (i == com_maxclients->current.integer)
     {
         Com_Printf(15, "Can't add bot, server is full.\n", dropa->name);
+        // T5Jool: which slots, for the Zombies bots scripts
+        for (int c = 0; c < com_maxclients->current.integer; ++c)
+            Com_Printf(15, "[t5] client slot %d of %d: state %d '%s'%s\n", c, com_maxclients->current.integer,
+                       svs.clients[c].header.state, svs.clients[c].name, svs.clients[c].bIsTestClient ? " (bot)" : "");
         return 0;
     }
     else

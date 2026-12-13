@@ -890,6 +890,10 @@ static struct {
     double cpuMs, waitMs;
 } s_stat;
 static unsigned s_totalPipelines, s_presents;
+// Where the render thread's time goes, measured over the last 60 frames of each report (clock reads cost)
+static bool s_profOn;
+static unsigned s_profFrames;
+static double s_profDrawMs, s_profFrameMs, s_profLastPresent;
 
 static double nxVkNowMs(void)
 {
@@ -3495,7 +3499,18 @@ static UINT nxVkIndexCount(D3DPRIMITIVETYPE type, UINT prims)
 }
 
 // Everything before the draw call itself. `upVb`: DrawPrimitiveUP's vertices, as stream 0.
+static bool nxVkDrawSetupImpl(D3DPRIMITIVETYPE type, const NxVkRingSlice *upVb);
 static bool nxVkDrawSetup(D3DPRIMITIVETYPE type, const NxVkRingSlice *upVb)
+{
+    if (!s_profOn)
+        return nxVkDrawSetupImpl(type, upVb);
+    const double t0 = nxVkNowMs();
+    const bool r = nxVkDrawSetupImpl(type, upVb);
+    s_profDrawMs += nxVkNowMs() - t0;
+    return r;
+}
+
+static bool nxVkDrawSetupImpl(D3DPRIMITIVETYPE type, const NxVkRingSlice *upVb)
 {
     if (s_jobsDoneHint.exchange(false))
         nxVkCollectPipelines();
@@ -4549,6 +4564,15 @@ static void nxVkReport(void)
     ++s_stat.frames;
     static const bool s_verbose = [] { const char *e = getenv("T5_VK_STATS"); return e && e[0] == '1'; }();
     const unsigned every = s_verbose ? 60 : 600;
+    {
+        const double now = nxVkNowMs();
+        if (s_profOn) {
+            s_profFrameMs += now - s_profLastPresent;
+            ++s_profFrames;
+        }
+        s_profLastPresent = now;
+        s_profOn = s_stat.frames + 60 >= every;
+    }
     if (s_stat.frames < every)
         return;
     VKLOG("%u frames: %.1f draws, %.1f passes, %.1f texture sets, %.1f barriers, %.1f uploads a frame; %u pipelines "
@@ -4557,6 +4581,13 @@ static void nxVkReport(void)
           (double)s_stat.setAllocs / s_stat.frames, (double)s_stat.barriers / s_stat.frames,
           (double)s_stat.uploads / s_stat.frames, s_stat.pipelines, s_totalPipelines, s_stat.waitMs / s_stat.frames,
           s_stat.skipped, (unsigned long long)(s_bytesBuffers >> 20), (unsigned long long)(s_bytesImages >> 20));
+    if (s_profFrames) {
+        const double frame = s_profFrameMs / s_profFrames, draws = s_profDrawMs / s_profFrames;
+        VKLOG("last %u frames: %.1f ms a frame (%.0f fps), %.1f ms of it preparing draws on the render thread\n",
+              s_profFrames, frame, frame > 0.0 ? 1000.0 / frame : 0.0, draws);
+    }
+    s_profFrames = 0;
+    s_profFrameMs = s_profDrawMs = 0.0;
     if (s_cachedPipes) {
         VKLOG("%u pipelines straight from the cache\n", s_cachedPipes);
         s_cachedPipes = 0;

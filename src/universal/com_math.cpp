@@ -1807,7 +1807,7 @@ void SpotLightViewMatrix(const float *direction, float rotation, float (*mtx)[4]
 
 /*
  SpotLightViewMatrixDir3
-  - dirx, diry, dirz: three basis vectors (right, up, forward) or axis vectors. They are assumed to be
+  - dirx, diry, dirz: an axis (forward, left, up). They are assumed to be
     a valid orthogonal-ish basis (not necessarily normalized).
   - mtx: output 4x4 matrix (column-major).
   This function simply normalizes the supplied axes and writes them into the output matrix.
@@ -1816,17 +1816,20 @@ void SpotLightViewMatrixDir3(const float *dirx, const float *diry, const float *
 {
     float right[3], up[3], forward[3];
 
-    right[0] = dirx[0];
-    right[1] = dirx[1];
-    right[2] = dirx[2];
+    // T5Jool: the callers (effect spot lights, the player's flashlight) pass an entity axis: forward, left, up.
+    // Taken as right, up, forward, the light looked straight up and lit only the half of its circle above the
+    // eye. Same basis as SpotLightViewMatrix: forward the spot direction, right = up x forward (= left here).
+    right[0] = diry[0];
+    right[1] = diry[1];
+    right[2] = diry[2];
 
-    up[0] = diry[0];
-    up[1] = diry[1];
-    up[2] = diry[2];
+    up[0] = dirz[0];
+    up[1] = dirz[1];
+    up[2] = dirz[2];
 
-    forward[0] = dirz[0];
-    forward[1] = dirz[1];
-    forward[2] = dirz[2];
+    forward[0] = dirx[0];
+    forward[1] = dirx[1];
+    forward[2] = dirx[2];
 
     // Normalize inputs (defensive)
     Vec3Normalize(right);

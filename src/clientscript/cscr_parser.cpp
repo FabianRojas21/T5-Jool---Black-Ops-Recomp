@@ -2036,6 +2036,19 @@ void __cdecl RuntimeError(
     int sourcePos; // [esp+424h] [ebp-8h]
     int col; // [esp+428h] [ebp-4h] BYREF
 
+    // T5Jool: without developer a runtime error stops the thread silently; say where, for script mods
+    if (!gScrVarPub[inst].developer && !gScrVmPub[inst].terminal_error && Scr_IsInOpcodeMemory(inst, codePos))
+    {
+        static int t5Reported;
+        if (t5Reported < 40)
+        {
+            ++t5Reported;
+            char *t5File = nullptr;
+            int t5Line = 0;
+            Scr_GetFileAndLine(inst, codePos, &t5File, &t5Line);
+            Com_Printf(23, "[t5] script error, thread stopped: %s (%s, line %d)\n", msg ? msg : "?", t5File ? t5File : "?", t5Line);
+        }
+    }
     if (gScrVarPub[inst].developer)
         goto LABEL_30;
     if (!Scr_IsInOpcodeMemory(inst, codePos)

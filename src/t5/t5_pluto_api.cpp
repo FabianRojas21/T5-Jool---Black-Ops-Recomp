@@ -442,10 +442,23 @@ void ScrGeneratePath()
         if (to < 0) to = NearestNode(goal, bestEffort);
     }
     if (from < 0 || to < 0) {
+        static int s_noNode;
+        if (s_noNode < 12) {
+            ++s_noNode;
+            Com_Printf(23, "[t5] generatePath: no path node near the %s (%.0f %.0f %.0f), %u nodes in the map\n",
+                       from < 0 ? "start" : "goal", from < 0 ? start[0] : goal[0], from < 0 ? start[1] : goal[1],
+                       from < 0 ? start[2] : goal[2], NodeCount());
+        }
         Scr_AddUndefined(kInst);
         return;
     }
     const std::vector<int> path = FindPath(from, to, team);
+    static int s_logged;
+    if (s_logged < 12) {
+        ++s_logged;
+        Com_Printf(23, "[t5] generatePath %.0f %.0f %.0f -> %.0f %.0f %.0f: nodes %d -> %d, %d steps\n", start[0], start[1],
+                   start[2], goal[0], goal[1], goal[2], from, to, (int)path.size());
+    }
     if (path.empty()) {
         Scr_AddUndefined(kInst);
         return;
@@ -1329,6 +1342,17 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     if (!(b.overrides & OV_AIM_FREEZE))
         for (int i = 0; i < 3; ++i)
             b.lastAngles[i] = client->ps.viewangles[i];
+    // what the script makes the bot do: every 5 s for its first 2 minutes, to debug bot scripts
+    static int s_nextLog[64], s_logs[64];
+    if (s_logs[clientNum] < 24 && svs.time >= s_nextLog[clientNum]) {
+        s_nextLog[clientNum] = svs.time + 5000;
+        ++s_logs[clientNum];
+        Com_Printf(23, "[t5] bot %d: %s move %d %d buttons %08x %08x aim %.0f %.0f at %.0f %.0f %.0f health %d pm %d\n",
+                   clientNum, b.custom ? "script" : (b.overrides ? "override" : "idle"), (int)cmd->forwardmove,
+                   (int)cmd->rightmove, cmd->button_bits.array[0], cmd->button_bits.array[1], b.hasAngles ? b.angles[0] : 0.0f,
+                   b.hasAngles ? b.angles[1] : 0.0f, client->ps.origin[0], client->ps.origin[1], client->ps.origin[2],
+                   ent->health, client->ps.pm_type);
+    }
 }
 
 void T5_Pluto_CallBuiltin(const void *fn)

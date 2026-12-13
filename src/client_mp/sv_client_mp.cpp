@@ -3554,7 +3554,12 @@ gentity_s *__cdecl SV_AddTestClient()
         ++drop;
     }
     i = 0;
-    for (dropa = svs.clients; i < com_maxclients->current.integer && dropa->header.state; ++dropa)
+#ifdef KISAK_SP
+    // T5Jool: slot 0 is the local player's. A level's script can add bots before that player has connected
+    // (the Zombies bots script did), and a bot in slot 0 left the player loading forever.
+    i = 1;
+#endif
+    for (dropa = svs.clients + i; i < com_maxclients->current.integer && dropa->header.state; ++dropa)
         ++i;
     if (i == com_maxclients->current.integer)
     {

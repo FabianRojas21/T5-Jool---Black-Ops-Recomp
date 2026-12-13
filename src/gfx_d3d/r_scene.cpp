@@ -3323,6 +3323,11 @@ void __cdecl R_UpdateLodParms(const refdef_s *refdef, GfxLodParms *lodParms)
     lodParms->extraCamOrigin[1] = refdef->extraCamPos[1];
     lodParms->extraCamOrigin[2] = refdef->extraCamPos[2];
     invFovScale = refdef->tanHalfFovY * 2.1186731;
+    // T5Jool: 1 at the game's own 65 degree field of view. A wider one (the launcher goes to 120) cut model
+    // detail by the same factor, nearly three times closer at 120, and models visibly dropped detail a few
+    // steps away. Keep the 65 degree distances there; zooming in (aiming) still raises the detail.
+    if ( invFovScale > 1.0f )
+        invFovScale = 1.0f;
     value = r_lodScaleRigid->current.value;
     v5 = r_lodBiasRigid->current.value;
     if ( invFovScale < lodParms->ramp[0].appliedInvScale )

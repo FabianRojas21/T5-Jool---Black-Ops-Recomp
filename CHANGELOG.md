@@ -21,6 +21,7 @@
 - **Rain streaks (Vulkan native and OpenGL ES)**: rain and other particle clouds no longer stretch into lines across the screen (Cuba and other rainy maps, on every GPU)
 - **Soft sun shadows (Vulkan native and OpenGL ES)**: shadow edges are smooth again instead of blocky stair steps, as on DXVK, on the world and on the arms and weapon in first person
 - **Flashlight (campaign)**: the player's flashlight lights the way again (Project Nova below deck); it lit nothing on any renderer
+- **Model detail with a wide field of view**: at FOV above 65 models no longer drop detail a few steps away (at 120 the game cut it nearly three times closer)
 - **Mali GPUs (Vulkan native)**: vertex shader outputs that were never written are now 0
 - **Project Nova**: the TT-33 flashlight lights the ship again (its light definition is missing in that map)
 

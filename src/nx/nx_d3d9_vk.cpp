@@ -106,7 +106,7 @@ struct NxVkLock {
     X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreateRenderPass) X(vkDestroyRenderPass) \
     X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCreateCommandPool) X(vkResetCommandPool) \
     X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkCreateFence) \
-    X(vkWaitForFences) X(vkResetFences) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkQueueSubmit) \
+    X(vkWaitForFences) X(vkGetFenceStatus) X(vkResetFences) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkQueueSubmit) \
     X(vkQueueWaitIdle) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) X(vkCmdDraw) \
     X(vkCmdDrawIndexed) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetDepthBias) \
@@ -313,6 +313,8 @@ struct NxVkFrame {
     unsigned texPoolCur = 0;
     bool timed = false;        // its two timestamps were written
     std::vector<struct NxVkQuery *> queries;   // occlusion queries recorded in it, read before its slots reset
+    // queries issued again before this frame finished: their old slots, read into their result all the same
+    std::vector<std::pair<struct NxVkQuery *, std::vector<uint32_t>>> occOld;
     uint32_t occUsed = 0;                      // occlusion pool slots it has used
 };
 static NxVkFrame s_frames[NXVK_FRAMES];
@@ -779,19 +781,34 @@ static void nxVkOccFrameBegin(NxVkFrame &f)
         if (q->state == 2 && q->frame == (unsigned)(&f - s_frames))
             nxVkOccRead(q);
     f.queries.clear();
+    for (auto &old : f.occOld) {
+        uint64_t sum = 0;
+        for (uint32_t slot : old.second) {
+            uint32_t n = 0;
+            if (vkGetQueryPoolResults(s_dev, s_occPool, slot, 1, sizeof(n), &n, sizeof(n), VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS)
+                sum += n;
+        }
+        old.first->result = (uint32_t)std::min<uint64_t>(sum, 0xFFFFFFFFu);
+    }
+    f.occOld.clear();
     if (s_occPool && f.occUsed)
         vkCmdResetQueryPool(f.cmd, s_occPool, (uint32_t)(&f - s_frames) * NXVK_OCC_SLOTS, NXVK_OCC_SLOTS);
     f.occUsed = 0;
 }
 
-static void nxVkOccForget(NxVkQuery *q)
+static void nxVkOccForget(NxVkQuery *q, bool destroyed = false)
 {
     if (s_occActive == q) {
         nxVkOccClose();
         s_occActive = nullptr;
     }
-    for (NxVkFrame &f : s_frames)
+    for (NxVkFrame &f : s_frames) {
         f.queries.erase(std::remove(f.queries.begin(), f.queries.end(), q), f.queries.end());
+        if (destroyed)
+            f.occOld.erase(std::remove_if(f.occOld.begin(), f.occOld.end(),
+                                          [q](const std::pair<NxVkQuery *, std::vector<uint32_t>> &o) { return o.first == q; }),
+                           f.occOld.end());
+    }
 }
 
 struct NxVkSwapChainObj { NxVkObj obj; };
@@ -3660,7 +3677,7 @@ ULONG IUnknown9Like::Release()
     }
     case K_QUERY: {
         NxVkQuery *q = (NxVkQuery *)o;
-        nxVkOccForget(q);
+        nxVkOccForget(q, true);
         q->~NxVkQuery();
         free(q);
         break;
@@ -5359,6 +5376,13 @@ HRESULT IDirect3DQuery9::Issue(DWORD flags)
             s_occActive->frame = s_frameIdx;
             nxVkCur().queries.push_back(s_occActive);
         }
+        // issued again before its last count was read (GetData gave the older one): that count still arrives
+        if (q->state == 2 && !q->slots.empty()) {
+            if (q->serial <= s_completed)
+                nxVkOccRead(q);
+            else if (q->serial < s_serial)
+                s_frames[q->frame].occOld.emplace_back(q, std::move(q->slots));
+        }
         nxVkOccForget(q);
         q->slots.clear();
         q->state = 1;
@@ -5392,13 +5416,20 @@ HRESULT IDirect3DQuery9::GetData(void *data, DWORD size, DWORD flags)
                     return S_FALSE;
                 nxVkFlushAndWait();        // only the start-up calibration reads a query in its own frame
             } else if (q->serial > s_completed) {
+                // A frame the GPU has not finished. The game spins on GetData until it has a result (coronas, the
+                // sun), so waiting here made the CPU wait for the GPU every frame: 0.22 lost 20-30% on fast GPUs.
+                // Give the last count instead, a frame or two old; the glow fades over several frames anyway.
                 NxVkFrame &f = s_frames[q->frame];
-                vkWaitForFences(s_dev, 1, &f.fence, VK_TRUE, UINT64_MAX);
+                if (vkGetFenceStatus(s_dev, f.fence) != VK_SUCCESS) {
+                    if (data && size >= sizeof(DWORD))
+                        *(DWORD *)data = q->result;
+                    return S_OK;
+                }
             }
             nxVkOccRead(q);
         }
         if (data && size >= sizeof(DWORD))
-            *(DWORD *)data = q->state == 3 ? q->result : 0;
+            *(DWORD *)data = q->result;
         return S_OK;
     }
     if (data && size) {

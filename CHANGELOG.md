@@ -6,6 +6,7 @@
 - **All of Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
 
 ### Fixes
+- **Vulkan native back to 0.21 speed**: the new occlusion queries (sun flare, lamp glows) made the CPU wait for the GPU every frame; they now use the latest finished count. Model detail at a wide FOV is a middle ground between 0.21 and 0.22
 - **Blinking lights with Effects reduced** (the Low and Medium presets): the perk machines' lights and other steady glows no longer blink on and off
 - **Black screen after Home**: pressing Play while the previous game was still running in the background now closes it first
 - **Jool Menu > Zombies > Go to round** works again ("this map has no round counter" on every map), and the best Zombies round is recorded in the stats

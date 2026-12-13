@@ -328,6 +328,12 @@ void emitInstr(Ctx &c, int op, const Operand *src, int nsrc, const Operand &dst,
             int dim = c.samplerDim.count(sreg2) ? c.samplerDim.at(sreg2) : 2;
             const char *coords = (dim == 3 || dim == 4) ? ".xyz" : ".xy";
             expr = "textureLod(" + regName(c, src[1], false) + ", (" + s(0) + ")" + coords + ", (" + s(0) + ").w)";
+            // T5Jool: the sun shadow's four PCF taps are texldl (in branches, so no derivatives). On a depth texture
+            // that is a hardware shadow map too: compared, and filtered. Sampled as plain depth they were not filtered,
+            // and the shadow edges came out in blocks.
+            if (c.isPixel && dim == 2)
+                expr = "((nxShadowMask & " + std::to_string(1 << (sreg2 & 15)) + ") != 0 ? nxShadowLod(" +
+                       regName(c, src[1], false) + ", (" + s(0) + ").xyz) : " + expr + ")";
             break;
         }
         case OP_TEXLDD: {
@@ -623,9 +629,10 @@ static char *nxTranslate(const DWORD *tok, NxShaderInfo *info, bool vk)
             // came out sunlit under a roof. T5_VK_SHADOW=sw uses the four-fetch nxShadow instead.
             static const bool sw = [] { const char *e = getenv("T5_VK_SHADOW"); return e && !strcmp(e, "sw"); }();
             if (sw)
-                o << kShadowFn;
+                o << kShadowFn << "#define nxShadowLod(s, p) nxShadow(s, p)\n";
             else
-                o << "#define nxShadow(s, p) vec4((p).z > 1.0 ? 0.0 : texture(sampler2DShadow(t_##s, nxCmp), (p)))\n";
+                o << "#define nxShadow(s, p) vec4((p).z > 1.0 ? 0.0 : texture(sampler2DShadow(t_##s, nxCmp), (p)))\n"
+                     "#define nxShadowLod(s, p) vec4((p).z > 1.0 ? 0.0 : textureLod(sampler2DShadow(t_##s, nxCmp), (p), 0.0))\n";
         } else {
             // A D3DCOLOR element is fetched as B8G8R8A8 and arrives in order: no nxBgraMask. An input with no
             // attribute location reads what an unfed one does in D3D9.
@@ -665,7 +672,7 @@ static char *nxTranslate(const DWORD *tok, NxShaderInfo *info, bool vk)
         // GLSL's sampler2D returns the depth itself, so the device marks the samplers that hold a depth
         // texture in nxShadowMask and this does the comparison and the filtering.
         o << "uniform int nxShadowMask;\n";
-        o << kShadowFn;
+        o << kShadowFn << "#define nxShadowLod(s, p) nxShadow(s, p)\n";
         // Alpha test through discard (the core profile has no GL_ALPHA_TEST).
         o << "uniform int uAlphaTestFunc;\n";
         // T5Jool: 1 while the target is a 16-bit unorm format held as half floats (OpenGL ES has no

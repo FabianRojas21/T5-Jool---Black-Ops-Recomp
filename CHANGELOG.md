@@ -19,6 +19,7 @@
 - **Sun flare and light coronas on Vulkan native**: occlusion queries are counted on the GPU, so the sun glare and the glow around lamps appear and fade behind walls as on DXVK (they were always hidden)
 - **Shader translation**: matrix, lighting and predicated instructions that were skipped are translated (Vulkan native and OpenGL ES)
 - **Rain streaks (Vulkan native and OpenGL ES)**: rain and other particle clouds no longer stretch into lines across the screen (Cuba and other rainy maps, on every GPU)
+- **Soft sun shadows (Vulkan native and OpenGL ES)**: shadow edges are smooth again instead of blocky stair steps, as on DXVK
 - **Mali GPUs (Vulkan native)**: vertex shader outputs that were never written are now 0
 - **Project Nova**: the TT-33 flashlight lights the ship again (its light definition is missing in that map)
 

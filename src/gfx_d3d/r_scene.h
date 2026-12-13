@@ -439,6 +439,7 @@ unsigned int __cdecl R_AllocSceneDObj();
 struct GfxParticleCloud *__cdecl R_AddParticleCloudToScene(Material *material);
 void __cdecl R_AddOmniLightToScene(const float *org, const float (*axis)[3], int radius, float r, float g, float b);
 void __cdecl R_AddSpotLightToScene(const float *org, const float (*axis)[3], float radius, float r, float g, float b);
+void __cdecl R_AddPlayerFlashLightToScene(const float *viewOrg, const float (*viewAxis)[3]);
 float __cdecl R_GetDefaultNearClip();
 void __cdecl R_SetupViewProjectionMatrices(GfxViewParms *viewParms, bool offsetmatrix);
 void __cdecl R_AddBModelSurfacesCamera(

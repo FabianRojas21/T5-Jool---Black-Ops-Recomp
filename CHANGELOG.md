@@ -20,6 +20,7 @@
 - **Shader translation**: matrix, lighting and predicated instructions that were skipped are translated (Vulkan native and OpenGL ES)
 - **Rain streaks (Vulkan native and OpenGL ES)**: rain and other particle clouds no longer stretch into lines across the screen (Cuba and other rainy maps, on every GPU)
 - **Soft sun shadows (Vulkan native and OpenGL ES)**: shadow edges are smooth again instead of blocky stair steps, as on DXVK, on the world and on the arms and weapon in first person
+- **Flashlight (campaign)**: the player's flashlight lights the way again (Project Nova below deck); it lit nothing on any renderer
 - **Mali GPUs (Vulkan native)**: vertex shader outputs that were never written are now 0
 - **Project Nova**: the TT-33 flashlight lights the ship again (its light definition is missing in that map)
 

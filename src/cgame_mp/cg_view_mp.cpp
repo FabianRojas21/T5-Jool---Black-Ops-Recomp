@@ -5142,6 +5142,8 @@ int CG_DrawActiveFrame(
             cgameGlob->refdef.vieworg,
             cgameGlob->refdef.viewaxis);
         CG_AddViewWeapon(localClientNum);
+        // T5Jool: the player's flashlight (r_enableFlashlight, set by the level) lights from the view
+        R_AddPlayerFlashLightToScene(cgameGlob->refdef.vieworg, cgameGlob->refdef.viewaxis);
 #ifdef KISAK_SP
         CG_AddCameraLinkedEntities_SP(localClientNum);
 #endif

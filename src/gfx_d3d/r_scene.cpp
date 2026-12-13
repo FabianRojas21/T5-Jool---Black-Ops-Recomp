@@ -960,6 +960,17 @@ void __cdecl R_AddSpotLightToScene(const float *org, const float (*axis)[3], flo
 }
 #endif
 
+static void R_AddSpotLightToSceneImpl(
+    const float *org,
+    const float (*axis)[3],
+    float radius,
+    float r,
+    float g,
+    float b,
+    bool player);
+
+// An effect's spot light. While the player's flashlight is on (r_enableFlashlight), it takes the one dynamic spot
+// light, and effects get none.
 void __cdecl R_AddSpotLightToScene(
     const float *org,
     const float (*axis)[3],
@@ -967,6 +978,37 @@ void __cdecl R_AddSpotLightToScene(
     float r,
     float g,
     float b)
+{
+    if (r_enableFlashlight->current.integer)
+        return;
+    R_AddSpotLightToSceneImpl(org, axis, radius, r, g, b, false);
+}
+
+// T5Jool: the player's flashlight, which levels turn on with r_enableFlashlight (Project Nova below deck, with the
+// TT-33 and its flashlight). The PC build lights it from the view; the code that did was not in the decompile, so
+// the flashlight lit nothing on any renderer. The light starts at the eye (moved by r_flashLightOffset: forward,
+// left, up), points where the player looks, and takes its range, cone, colour and brightness from the r_flashLight
+// dvars the level sets.
+void __cdecl R_AddPlayerFlashLightToScene(const float *viewOrg, const float (*viewAxis)[3])
+{
+    if (!r_enableFlashlight->current.integer)
+        return;
+    const float *off = r_flashLightOffset->current.vector;
+    float org[3];
+    for (int i = 0; i < 3; ++i)
+        org[i] = viewOrg[i] + viewAxis[0][i] * off[0] + viewAxis[1][i] * off[1] + viewAxis[2][i] * off[2];
+    const float *c = r_flashLightColor->current.vector;
+    R_AddSpotLightToSceneImpl(org, viewAxis, r_flashLightRange->current.value, c[0], c[1], c[2], true);
+}
+
+static void R_AddSpotLightToSceneImpl(
+    const float *org,
+    const float (*axis)[3],
+    float radius,
+    float r,
+    float g,
+    float b,
+    bool player)
 {
     GfxLight *light;
     float range;
@@ -976,9 +1018,6 @@ void __cdecl R_AddSpotLightToScene(
     float brightness;
 
     const float *dir = axis[0];   // forward
-
-    if (r_enableFlashlight->current.integer)
-        return;
 
     if (!rg.registered || !rgp.world)
         return;
@@ -1011,7 +1050,7 @@ void __cdecl R_AddSpotLightToScene(
     /* spotlight type */
     light->type = 2;
     light->exponent = 1;
-    light->canUseShadowMap = 1;
+    light->canUseShadowMap = player ? r_flashLightShadows->current.enabled : 1;
     light->spotShadowIndex = -1;
 
     range = r_flashLightRange->current.value;
@@ -1024,7 +1063,7 @@ void __cdecl R_AddSpotLightToScene(
             range);
 
     innerHalfAngle =
-        outerHalfAngle * r_spotLightFovInnerFraction->current.value;
+        outerHalfAngle * (player ? r_flashLightFovInnerFraction : r_spotLightFovInnerFraction)->current.value;
 
     spotOffset =
         r_flashLightStartRadius->current.value /
@@ -1098,10 +1137,11 @@ void __cdecl R_AddSpotLightToScene(
 
     light->def = rgp.flashLightDef ? rgp.flashLightDef : rgp.dlightDef;
     {
-        static bool s_logged;
-        if (!s_logged) {
-            s_logged = true;
-            Com_Printf(8, "[t5] first spot light: radius %.0f colour %.2f %.2f %.2f def %s\n", radius, r, g, b,
+        static bool s_logged[2];
+        if (!s_logged[player]) {
+            s_logged[player] = true;
+            Com_Printf(8, "[t5] first %s spot light: radius %.0f colour %.2f %.2f %.2f def %s\n",
+                       player ? "flashlight" : "effect", radius, r, g, b,
                        light->def && light->def->name ? light->def->name : "(none)");
         }
     }

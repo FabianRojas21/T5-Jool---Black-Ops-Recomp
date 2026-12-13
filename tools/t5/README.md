@@ -26,3 +26,10 @@ build-linux-mp/T5Jool-MP --t5-home=$HOME/Games/BlackOps   # Multiplayer
 
 Needs clang, cmake, ninja, SDL2, FFmpeg (libavcodec, libavutil, libswresample), zstd, zlib and
 DXVK-native (`DXVK_NATIVE_PREFIX`, or the one from the T5Jool 0.8 build).
+
+The optional dark Tk launcher is available with `python3 tools/t5/launcher_linux.py`. It mounts the
+configured game partition on launch, applies a 4.5 GiB systemd memory limit, and exposes the game
+mode, resolution, fullscreen, FPS, FOV and direct IPv4 connection options. Its update action rebases
+the current branch with `git pull --rebase origin main` before running `tools/t5/build_linux.sh`.
+It requires Tkinter, `udisksctl`, `findmnt` and a running systemd user manager; the build action uses
+`DXVK_NATIVE_PREFIX` from the environment or `/home/xnmasterxn/dxvk-native-master/usr`.

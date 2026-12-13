@@ -318,7 +318,7 @@ class X11DamageMonitor:
         matches = []
         titled_matches = []
         for window, pid, title in self.windows():
-            if "t5jool" in title.lower():
+            if "t5jool" in title.lower() and title != "T5Jool - Linux" and pid != os.getpid():
                 titled_matches.append(window)
             if unit_name:
                 if not pid:

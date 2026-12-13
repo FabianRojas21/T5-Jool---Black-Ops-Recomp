@@ -186,6 +186,17 @@ void UpdateRelativeMode()
     SDL_ShowCursor(g_showCursorCount >= 0 ? SDL_ENABLE : SDL_DISABLE);
 }
 
+void ToggleFullscreen()
+{
+    WindowData *window = Find(g_mainWindow);
+    if (!window || !window->sdl)
+        return;
+    const Uint32 flags = SDL_GetWindowFlags(window->sdl);
+    const Uint32 fullscreen = (flags & SDL_WINDOW_FULLSCREEN) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP;
+    if (SDL_SetWindowFullscreen(window->sdl, fullscreen) != 0)
+        fprintf(stderr, "SDL_SetWindowFullscreen: %s\n", SDL_GetError());
+}
+
 // T5Jool (Android): con T5_RENDER_SCALE il gioco disegna piu' piccolo dello schermo; le coordinate del mouse/tocco
 // e l'area client si riportano alla dimensione del back buffer. La finestra SDL puo' essere stata ridimensionata
 // (DXVK in finestra) oppure no: il fattore si calcola ogni volta dalla dimensione che SDL riporta.
@@ -331,6 +342,13 @@ void Translate(const SDL_Event &e)
         KeyInfo k = KeyFromScancode(e.key.keysym.scancode);
         if (!k.vk) break;
         bool down = e.type == SDL_KEYDOWN;
+#ifndef __ANDROID__
+        if (down && !e.key.repeat
+            && (e.key.keysym.scancode == SDL_SCANCODE_F11
+                || ((e.key.keysym.scancode == SDL_SCANCODE_RETURN || e.key.keysym.scancode == SDL_SCANCODE_KP_ENTER)
+                    && (e.key.keysym.mod & KMOD_ALT))))
+            ToggleFullscreen();
+#endif
         bool alt = (e.key.keysym.mod & KMOD_ALT) != 0;
         LPARAM lp = 1 | (static_cast<LPARAM>(k.scan) << 16) | (k.ext ? (1 << 24) : 0);
         if (alt) lp |= 1 << 29;

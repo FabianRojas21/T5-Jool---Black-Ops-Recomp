@@ -6,6 +6,7 @@
 - **All of Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
 
 ### Fixes
+- OpenGL: new shaders met in game are compiled on a thread of their own, with a context sharing the GL thread's objects, instead of stalling the frame 20-40 ms each (the stutter at the start of a round). Draws wait for them, as on Vulkan. `T5_GL_ASYNC=0` turns it off.
 - Native Vulkan: Vulkan commands are recorded on a thread of their own, as DXVK does, so the game's render thread goes on while the driver encodes them (`T5_VK_CSTHREAD=0` turns it off).
 - Zombies: bots switch to the weapons they buy (`switchToWeapon` on a bot went to the multiplayer bot AI).
 - Native Vulkan: texture sets are reused within a frame when a material is drawn again, as in split-screen's second view.

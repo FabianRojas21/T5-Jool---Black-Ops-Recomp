@@ -52,6 +52,12 @@ static const char *nxProgramCacheDir(void);
 
 #include <map>
 #include <mutex>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <string>
+#include <thread>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -141,6 +147,7 @@ static void nxDumpCallCensus(void)
 // instead of failing silently.
 static EGLDisplay s_display;
 static EGLContext s_context;
+static EGLContext s_compileCtx;   // shares s_context's objects: the shader compile thread's
 static EGLSurface s_surface;
 #ifdef T5_GL_ANDROID
 static EGLConfig s_config;
@@ -265,6 +272,12 @@ static bool initEgl(NWindow *win)
         printf("[nx-gl] context creation failed! error: %d\n", eglGetError());
         goto _fail2;
     }
+#ifdef T5_GL_ANDROID
+    // T5Jool: a second context sharing this one's objects, for the shader compile thread (nxGlCompileThread)
+    s_compileCtx = eglCreateContext(s_display, config, s_context, contextAttributeList32);
+    if (!s_compileCtx)
+        s_compileCtx = eglCreateContext(s_display, config, s_context, contextAttributeList);
+#endif
 
     // Connect the context to the surface. The example ignores the result;
     // here it decides whether GL is usable at all, so it is checked -- and so
@@ -3994,9 +4007,11 @@ struct NxShaderBuildTimer {
     }
 };
 
+struct NxGlCompileJob;
 struct NxProgram {
     GLuint name;       // 0 when the link failed; kept so it is not retried
     bool pending;      // linked on the driver's threads, not finished yet (KHR_parallel_shader_compile)
+    std::shared_ptr<NxGlCompileJob> job;   // or being built on the compile thread (nxGlCompileThread)
     uint64_t binKey;   // its program-cache key, to save it once finished
     GLint alphaFunc, alphaRef, halfPixel;
     // Registers in each stage's constant block (NxVsConst at binding 0,
@@ -4215,6 +4230,152 @@ static void nxGlStoreProgramBinary(GLuint prog, uint64_t key)
     free(data);
 }
 
+// ---------------------------------------------------------------------------
+// Shader compile thread
+// ---------------------------------------------------------------------------
+// T5Jool: without KHR_parallel_shader_compile every new shader pair was compiled and linked on the GL thread,
+// 20-40 ms each: the stutter at the start of a round, when new effects show up. Now, in game, a pair with no
+// program yet goes to a thread with a context of its own that shares the GL thread's objects; its draws are
+// skipped until the program is ready, as the Vulkan renderer skips a draw whose pipeline is being made. While
+// a map loads, programs are still made at once (the warm-up and the loading screen hide them). T5_GL_ASYNC=0
+// turns it off.
+struct NxGlCompileJob {
+    std::string vsGlsl, psGlsl;
+    uint64_t vsHash = 0, psHash = 0, binKey = 0;
+    std::vector<std::pair<GLuint, std::string>> attribs;
+    std::atomic<int> state{0};   // 0 queued or building, 1 ready, 2 failed
+    GLuint prog = 0;
+    bool fromBinary = false;
+    bool abandoned = false;      // the pair was forgotten before it was ready (under s_compileLock)
+};
+static std::mutex s_compileLock;
+static std::condition_variable s_compileWake;
+static std::deque<std::shared_ptr<NxGlCompileJob>> s_compileQueue;
+extern volatile bool g_nxLoadingHint;
+static int s_compileThreadState;   // 0 not started, 1 running, -1 unavailable
+static unsigned s_asyncBuilt;
+
+static GLuint nxGlCompileShaderOn(GLenum type, const std::string &src, uint64_t hash,
+                                  std::unordered_map<uint64_t, GLuint> &cache)
+{
+    auto it = cache.find(hash);
+    if (it != cache.end())
+        return it->second;
+    GLuint sh = glCreateShader(type);
+    const char *p = src.c_str();
+    glShaderSource(sh, 1, &p, nullptr);
+    glCompileShader(sh);
+    GLint ok = GL_FALSE;
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        glDeleteShader(sh);
+        sh = 0;
+    }
+    cache[hash] = sh;   // a failure is remembered too
+    return sh;
+}
+
+static void nxGlCompileThread(void)
+{
+#ifdef __linux__
+    pthread_setname_np(pthread_self(), "t5gl-compile");
+#endif
+    std::unordered_map<uint64_t, GLuint> shaders[2];
+    for (;;) {
+        std::shared_ptr<NxGlCompileJob> job;
+        {
+            std::unique_lock<std::mutex> lock(s_compileLock);
+            s_compileWake.wait(lock, [] { return !s_compileQueue.empty(); });
+            job = s_compileQueue.front();
+            s_compileQueue.pop_front();
+            if (job->abandoned)
+                continue;
+        }
+        GLuint prog = 0;
+        bool fromBinary = false;
+        if (job->binKey) {
+            prog = nxGlLoadProgramBinary(job->binKey);
+            fromBinary = prog != 0;
+        }
+        if (!prog) {
+            const GLuint vs = nxGlCompileShaderOn(GL_VERTEX_SHADER, job->vsGlsl, job->vsHash, shaders[0]);
+            const GLuint ps = nxGlCompileShaderOn(GL_FRAGMENT_SHADER, job->psGlsl, job->psHash, shaders[1]);
+            if (vs && ps) {
+                prog = glCreateProgram();
+                glAttachShader(prog, vs);
+                glAttachShader(prog, ps);
+                for (const auto &a : job->attribs)
+                    glBindAttribLocation(prog, a.first, a.second.c_str());
+                if (job->binKey)
+                    glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+                glLinkProgram(prog);
+                GLint ok = GL_FALSE;
+                glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+                if (!ok) {
+                    glDeleteProgram(prog);
+                    prog = 0;
+                } else if (job->binKey) {
+                    nxGlStoreProgramBinary(prog, job->binKey);
+                }
+            }
+        }
+        glFinish();   // done before the GL thread's context uses the program
+        std::lock_guard<std::mutex> lock(s_compileLock);
+        if (job->abandoned) {
+            if (prog)
+                glDeleteProgram(prog);
+            continue;
+        }
+        job->prog = prog;
+        job->fromBinary = fromBinary;
+        job->state.store(prog ? 1 : 2, std::memory_order_release);
+    }
+}
+
+// Whether a new program goes to the compile thread now. GL thread.
+static bool nxGlAsyncCompile(void)
+{
+    if (s_compileThreadState == 0) {
+        s_compileThreadState = -1;
+        const char *e = getenv("T5_GL_ASYNC");
+        if (!(e && e[0] == '0') && !s_glParallel && s_compileCtx) {
+            // started once, and only kept when its context could be made current
+            struct Start {
+                std::mutex m;
+                std::condition_variable cv;
+                int made = 0;   // 1 current, -1 failed
+            };
+            auto st = std::make_shared<Start>();
+            std::thread([st] {
+                const bool ok = eglMakeCurrent(s_display, EGL_NO_SURFACE, EGL_NO_SURFACE, s_compileCtx) != EGL_FALSE;
+                const unsigned err = ok ? 0 : (unsigned)eglGetError();
+                {
+                    std::lock_guard<std::mutex> lock(st->m);
+                    st->made = ok ? 1 : -1;
+                    st->cv.notify_one();
+                }
+                if (!ok) {
+                    printf("[t5-gl] shader compile thread: its context could not be made current (0x%x); shaders "
+                           "stay on the GL thread\n", err);
+                    return;
+                }
+                nxGlCompileThread();
+            }).detach();
+            int made;
+            {
+                std::unique_lock<std::mutex> lock(st->m);
+                st->cv.wait(lock, [&st] { return st->made != 0; });
+                made = st->made;
+            }
+            if (made == 1) {
+                s_compileThreadState = 1;
+                printf("[t5-gl] shader compile: in game on a thread of its own, draws skipped until ready\n");
+            }
+        }
+    }
+    return s_compileThreadState == 1 && !g_nxLoadingHint;
+}
+
 // T5Jool: program warm-up. Each map keeps the keys of the programs it used (map-<name>.keys in the
 // cache folder). When a map loads, those binaries are loaded during the loading screen, so a program
 // seen on an earlier run costs nothing at first sight in game. The engine names the map
@@ -4350,6 +4511,33 @@ static bool nxGlFinishProgram(NxProgram &p, GLuint prog, uint64_t binKey, bool l
 // A program still linking on the driver's threads: finished now, or still pending (null, s_progPending set).
 static const NxProgram *nxGlPendingProgram(NxProgram &p)
 {
+    if (p.job) {   // on the compile thread
+        const int st = p.job->state.load(std::memory_order_acquire);
+        if (st == 0) {
+            s_progPending = true;
+            ++s_progPendingSkips;
+            return nullptr;
+        }
+        const GLuint prog = p.job->prog;
+        const bool fromBinary = p.job->fromBinary;
+        p.job.reset();
+        if (st != 1) {
+            p.name = 0;   // remembered as failed, as on the GL thread
+            p.pending = false;
+            ++s_nProgLinkFailed;
+            ++s_frame.fallbackLink;
+            return nullptr;
+        }
+        if (fromBinary)
+            ++s_progCacheHits;
+        else
+            ++s_asyncBuilt;
+        if (!nxGlFinishProgram(p, prog, p.binKey, false)) {   // linked and stored on the compile thread
+            ++s_frame.fallbackLink;
+            return nullptr;
+        }
+        return &p;
+    }
     GLint done = GL_FALSE;
     glGetProgramiv(p.name, GL_COMPLETION_STATUS_KHR, &done);
     if (!done) {
@@ -4400,8 +4588,41 @@ static const NxProgram *nxGlProgram(void)
     if (s_progCacheOn && s_vs->glsl && s_ps->glsl) {
         binKey = nxProgramCacheKey(s_vs, s_ps);
         prog = nxGlWarmTake(binKey);
-        if (!prog)
+        if (!prog && !nxGlAsyncCompile())
             prog = nxGlLoadProgramBinary(binKey);
+    }
+    if (!prog && nxGlAsyncCompile()) {
+        // to the compile thread (the binary, else the GLSL); the draws wait for it
+        auto job = std::make_shared<NxGlCompileJob>();
+        job->vsGlsl = s_vs->glsl;
+        job->psGlsl = s_ps->glsl;
+        job->vsHash = s_vs->glslHash;
+        job->psHash = s_ps->glslHash;
+        job->binKey = binKey;
+        int pairs[32][2];
+        const int n = NX_ShaderAttribAll(pairs, 32);
+        for (int i = 0; i < n; ++i) {
+            char name[32];
+            NX_ShaderAttribName(pairs[i][0], pairs[i][1], name, sizeof(name));
+#ifdef T5_GL_ANDROID
+            strncat(name, "_in", sizeof(name) - strlen(name) - 1);   // see the translator's nxBgraMask
+#endif
+            job->attribs.emplace_back((GLuint)NX_ShaderAttribLocation(pairs[i][0], pairs[i][1]), name);
+        }
+        {
+            std::lock_guard<std::mutex> lock(s_compileLock);
+            s_compileQueue.push_back(job);
+        }
+        s_compileWake.notify_one();
+        p.pending = true;
+        p.binKey = binKey;
+        p.job = job;
+        NxProgram &slot = (s_programs[key] = p);
+        s_lastVs = s_vs;
+        s_lastPs = s_ps;
+        s_lastProg = &slot;
+        nxWarmNotePair(s_vs, s_ps);
+        return nxGlPendingProgram(slot);
     }
     bool linkedHere = false;
     if (prog) {
@@ -4459,6 +4680,13 @@ static void nxForgetPrograms(const NxShader *s, bool lastOfItsGlsl)
     const bool pixel = s->info.isPixel;
     for (auto it = s_programs.begin(); it != s_programs.end();) {
         if ((pixel ? it->first.second : it->first.first) == s->glslHash) {
+            if (it->second.job) {   // still on the compile thread: it deletes the program, or it is ready
+                std::lock_guard<std::mutex> lock(s_compileLock);
+                if (it->second.job->state.load() == 0)
+                    it->second.job->abandoned = true;
+                else if (it->second.job->prog && s_glReady && nxGlAcquire())
+                    glDeleteProgram(it->second.job->prog);
+            }
             if (it->second.name && s_glReady && nxGlAcquire())
                 glDeleteProgram(it->second.name);
             it = s_programs.erase(it);
@@ -7632,6 +7860,11 @@ HRESULT IDirect3DSwapChain9::Present(const RECT *, const RECT *, HWND, const voi
                    armTicksToNs(s_drawTicks) / 1e6 / frames);
         s_drawTicks = 0;
         s_drawsSinceReport = 0;
+        if (s_asyncBuilt || s_progPendingSkips)
+            printf("[nx-gl] compile thread: %u programs built off the GL thread, %u draws waited for one\n",
+                   s_asyncBuilt, s_progPendingSkips);
+        s_asyncBuilt = 0;
+        s_progPendingSkips = 0;
         if (s_warmBuilt)
             printf("[nx-gl] warm-up: %u programs built ahead of use, %.1f ms (%u this run, %u pairs listed)\n",
                    s_warmBuilt, armTicksToNs(s_warmTicks) / 1e6, s_warmBuiltTotal, (unsigned)s_warmPairs.size());

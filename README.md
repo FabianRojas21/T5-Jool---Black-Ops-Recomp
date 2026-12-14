@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **Este es un fork personal y NO es la versión oficial de T5Jool.**
+> Contiene cambios propios para Linux, hechos para mi equipo, sin soporte.
+> Descarga la versión oficial aquí: https://github.com/Joolace/T5-Jool---Black-Ops-Recomp
+>
+> *This is an unofficial personal fork. Please download T5Jool from the official repository above.*
+
 <p align="center">
   <img src="docs/assets/logo.png" width="260" alt="T5Jool">
 </p>

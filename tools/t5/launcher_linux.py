@@ -113,7 +113,7 @@ BENCHMARK_TRIALS = (
     ("1280x720", "Bajo (Máxima fluidez)"),
 )
 BENCHMARK_STARTUP_SECONDS = 30
-BENCHMARK_SAMPLE_SECONDS = 12
+BENCHMARK_SAMPLE_SECONDS = 30
 BENCHMARK_WINDOW_TIMEOUT_SECONDS = 90
 BENCHMARK_MIN_AVERAGE_FPS = 45.0
 BENCHMARK_QUALITY_RANK = {
@@ -154,10 +154,18 @@ class BenchmarkCleanupError(LauncherError):
     pass
 
 
+import ctypes, ctypes.util
+
+_X_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
+    lambda display, event: 0
+)
+
+
 class X11DamageMonitor:
     """Measure window repaint activity without drawing an on-screen overlay."""
 
     def __init__(self):
+        ctypes.CDLL(ctypes.util.find_library("X11")).XSetErrorHandler(_X_ERROR_HANDLER)
         x11_path = ctypes.util.find_library("X11")
         damage_path = ctypes.util.find_library("Xdamage")
         if not x11_path or not damage_path:
@@ -1251,8 +1259,7 @@ class T5JoolLauncher:
             if mangohud:
                 env["MANGOHUD"] = "1"
                 env["MANGOHUD_CONFIG"] = (
-                    "no_display,"
-                    f"autostart_log={BENCHMARK_STARTUP_SECONDS},"
+                    "toggle_logging=Shift_L+F2,"
                     f"log_duration={BENCHMARK_SAMPLE_SECONDS},"
                     "log_interval=100,"
                     "fps,"
@@ -1288,20 +1295,32 @@ class T5JoolLauncher:
                         "No se encontró una ventana del juego en el scope del benchmark."
                     )
 
-                startup_deadline = started + BENCHMARK_STARTUP_SECONDS
-                self._wait_for_benchmark_deadline(process, startup_deadline)
                 method = "XDamage (proxy aproximado)"
                 metrics = None
                 if mangohud:
-                    sample_deadline = startup_deadline + BENCHMARK_SAMPLE_SECONDS + 3
-                    self._wait_for_benchmark_deadline(process, sample_deadline)
-                    metrics = self._read_mangohud_metrics(output_directory)
-                    if metrics is not None:
-                        method = "MangoHud (FPS registrado, sin overlay)"
-                    else:
-                        self._log_from_worker(
-                            "MangoHud no generó un CSV legible; se usará XDamage como respaldo."
-                        )
+                    self._log_from_worker(
+                        "Cuando estés jugando, pulsa Shift izq + F2 y juega "
+                        f"{BENCHMARK_SAMPLE_SECONDS} s."
+                    )
+                    deadline = time.monotonic() + 300
+                    last_size, stable_since = None, 0.0
+                    while time.monotonic() < deadline:
+                        if process.poll() is not None:
+                            raise LauncherError("El juego se cerró antes de terminar la medición.")
+                        size = sum(f.stat().st_size for f in output_directory.glob("*.csv")
+                                   if not f.name.endswith("_summary.csv"))
+                        if size != last_size:
+                            last_size, stable_since = size, time.monotonic()
+                        elif size and time.monotonic() - stable_since >= 12:
+                            metrics = self._read_mangohud_metrics(output_directory)
+                            if metrics is not None:
+                                break
+                        time.sleep(0.5)
+                    if metrics is None:
+                        raise LauncherError("MangoHud no entregó datos en 5 minutos.")
+                    method = "MangoHud (inicio manual)"
+                else:
+                    self._wait_for_benchmark_deadline(process, started + BENCHMARK_STARTUP_SECONDS)
 
                 if metrics is None:
                     average_fps, minimum_fps, repaint_count = monitor.measure_damage_rate(
@@ -1348,7 +1367,12 @@ class T5JoolLauncher:
         for csv_path in directory.glob("*.csv"):
             try:
                 with csv_path.open("r", encoding="utf-8-sig", newline="") as csv_file:
-                    reader = csv.DictReader(csv_file)
+                    lines = csv_file.read().splitlines()
+                    start = next((i for i, line in enumerate(lines)
+                                  if "fps" in line.strip().lower().split(",")), None)
+                    if start is None:
+                        continue
+                    reader = csv.DictReader(lines[start:])
                     fps_column = next(
                         (key for key in (reader.fieldnames or ()) if key.strip().lower() == "fps"),
                         None,

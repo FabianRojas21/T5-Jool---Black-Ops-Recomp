@@ -36,6 +36,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <pthread.h>
+#include <cstdlib>
 #include <condition_variable>
 #include <thread>
 #include <chrono>
@@ -129,6 +131,463 @@ NXVK_SWAPCHAIN(NXVK_DECLARE)
 static PFN_vkCreateAndroidSurfaceKHR vkCreateAndroidSurfaceKHR;
 #endif
 #undef NXVK_DECLARE
+
+// ===========================================================================
+// Command stream: the vkCmd* calls recorded by a second thread
+// ===========================================================================
+// DXVK records its Vulkan commands on a thread of its own while the game's render thread goes on; here the
+// render thread did both, and split-screen (6000 draws a frame) was held by the CPU. With the stream on, the
+// vkCmd* pointers lead to functions that copy their arguments into a ring, and a worker makes the real calls in
+// the same order. vkQueueSubmit, vkResetCommandPool and the waits drain the ring first. T5_VK_CSTHREAD=0 turns
+// it off.
+static struct NxVkReal {
+#define NXVK_REAL_DECL(name) PFN_##name name;
+    NXVK_REAL_DECL(vkCmdBeginRenderPass) NXVK_REAL_DECL(vkCmdEndRenderPass) NXVK_REAL_DECL(vkCmdBindPipeline)
+    NXVK_REAL_DECL(vkCmdBindDescriptorSets) NXVK_REAL_DECL(vkCmdBindVertexBuffers)
+    NXVK_REAL_DECL(vkCmdBindIndexBuffer) NXVK_REAL_DECL(vkCmdDraw) NXVK_REAL_DECL(vkCmdDrawIndexed)
+    NXVK_REAL_DECL(vkCmdSetViewport) NXVK_REAL_DECL(vkCmdSetScissor) NXVK_REAL_DECL(vkCmdSetDepthBias)
+    NXVK_REAL_DECL(vkCmdSetBlendConstants) NXVK_REAL_DECL(vkCmdSetStencilCompareMask)
+    NXVK_REAL_DECL(vkCmdSetStencilWriteMask) NXVK_REAL_DECL(vkCmdSetStencilReference)
+    NXVK_REAL_DECL(vkCmdPushConstants) NXVK_REAL_DECL(vkCmdPipelineBarrier) NXVK_REAL_DECL(vkCmdCopyBufferToImage)
+    NXVK_REAL_DECL(vkCmdCopyImageToBuffer) NXVK_REAL_DECL(vkCmdBlitImage) NXVK_REAL_DECL(vkCmdCopyImage)
+    NXVK_REAL_DECL(vkCmdClearAttachments) NXVK_REAL_DECL(vkCmdClearColorImage)
+    NXVK_REAL_DECL(vkCmdClearDepthStencilImage) NXVK_REAL_DECL(vkCmdResetQueryPool)
+    NXVK_REAL_DECL(vkCmdWriteTimestamp) NXVK_REAL_DECL(vkCmdBeginQuery) NXVK_REAL_DECL(vkCmdEndQuery)
+    NXVK_REAL_DECL(vkBeginCommandBuffer) NXVK_REAL_DECL(vkEndCommandBuffer) NXVK_REAL_DECL(vkQueueSubmit)
+    NXVK_REAL_DECL(vkResetCommandPool) NXVK_REAL_DECL(vkQueueWaitIdle) NXVK_REAL_DECL(vkDeviceWaitIdle)
+#undef NXVK_REAL_DECL
+} s_real;
+
+struct NxVkCsHdr {
+    void (*run)(void *);
+    uint32_t size;
+    uint32_t wrap;
+};
+enum : uint32_t { NXVK_CS_BYTES = 8u << 20 };
+static uint8_t *s_csRing;
+static uint64_t s_csWrite;                      // the render thread's
+static std::atomic<uint64_t> s_csPublished{0};  // written up to here
+static std::atomic<uint64_t> s_csRead{0};       // run up to here
+static std::atomic<bool> s_csSleeping{false}, s_csQuit{false};
+static std::mutex s_csMutex;
+static std::condition_variable s_csWake, s_csIdle;
+static std::thread s_csThread;
+static bool s_csOn;
+
+static inline uint32_t nxVkCsAlign(size_t n) { return (uint32_t)((n + 15) & ~(size_t)15); }
+
+static void nxVkCsWorker(void)
+{
+#ifdef __linux__
+    pthread_setname_np(pthread_self(), "t5vk-cs");
+#endif
+    uint64_t r = s_csRead.load(std::memory_order_relaxed);
+    for (;;) {
+        uint64_t w = s_csPublished.load(std::memory_order_acquire);
+        if (r == w) {
+            // a short spin: the next command usually follows within microseconds
+            for (int i = 0; i < 2000 && r == w; ++i) {
+#if defined(__aarch64__)
+                __asm__ __volatile__("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+                w = s_csPublished.load(std::memory_order_acquire);
+            }
+        }
+        if (r == w) {
+            std::unique_lock<std::mutex> lk(s_csMutex);
+            s_csIdle.notify_all();
+            s_csSleeping.store(true, std::memory_order_seq_cst);
+            // (with a timeout as well: a wake-up lost to a race costs 2 ms, never a hang)
+            s_csWake.wait_for(lk, std::chrono::milliseconds(2), [&] {
+                return s_csQuit.load() || s_csPublished.load(std::memory_order_seq_cst) != r;
+            });
+            s_csSleeping.store(false, std::memory_order_relaxed);
+            if (s_csQuit.load() && s_csPublished.load(std::memory_order_acquire) == r)
+                return;
+            continue;
+        }
+        while (r != w) {
+            NxVkCsHdr *h = (NxVkCsHdr *)(s_csRing + (r % NXVK_CS_BYTES));
+            if (!h->wrap)
+                h->run((uint8_t *)h + nxVkCsAlign(sizeof(NxVkCsHdr)));
+            r += h->size;
+            s_csRead.store(r, std::memory_order_release);
+        }
+    }
+}
+
+static void nxVkCsWakeWorker(void)
+{
+    if (s_csSleeping.load(std::memory_order_seq_cst)) {
+        std::lock_guard<std::mutex> lk(s_csMutex);
+        s_csWake.notify_one();
+    }
+}
+
+// Waits until the worker has made every call recorded so far.
+static void nxVkCsDrain(void)
+{
+    if (!s_csOn)
+        return;
+    if (s_csRead.load(std::memory_order_acquire) == s_csWrite)
+        return;
+    nxVkCsWakeWorker();
+    for (int i = 0; i < 4000; ++i)
+        if (s_csRead.load(std::memory_order_acquire) == s_csWrite)
+            return;
+    std::unique_lock<std::mutex> lk(s_csMutex);
+    s_csWake.notify_one();
+    s_csIdle.wait_for(lk, std::chrono::milliseconds(50), [] {
+        return s_csRead.load(std::memory_order_acquire) == s_csWrite;
+    });
+    while (s_csRead.load(std::memory_order_acquire) != s_csWrite) {
+        s_csWake.notify_one();
+        s_csIdle.wait_for(lk, std::chrono::milliseconds(2));
+    }
+}
+
+static uint8_t *nxVkCsReserve(uint32_t need)
+{
+    uint32_t at = (uint32_t)(s_csWrite % NXVK_CS_BYTES);
+    const uint32_t tail = NXVK_CS_BYTES - at;
+    const uint32_t pad = tail < need ? tail : 0;
+    // room: what is written and not yet run, the padding to the start, and this command
+    while (s_csWrite + pad + need - s_csRead.load(std::memory_order_acquire) > NXVK_CS_BYTES) {
+        s_csPublished.store(s_csWrite, std::memory_order_release);
+        nxVkCsWakeWorker();
+        std::this_thread::yield();
+    }
+    if (pad) {
+        NxVkCsHdr *h = (NxVkCsHdr *)(s_csRing + at);
+        h->run = nullptr;
+        h->size = pad;
+        h->wrap = 1;
+        s_csWrite += pad;
+        at = 0;
+    }
+    return s_csRing + at;
+}
+
+template <class F> static void nxVkCsPush(F &&f)
+{
+    using T = typename std::decay<F>::type;
+    const uint32_t head = nxVkCsAlign(sizeof(NxVkCsHdr)), need = head + nxVkCsAlign(sizeof(T));
+    uint8_t *p = nxVkCsReserve(need);
+    NxVkCsHdr *h = (NxVkCsHdr *)p;
+    h->run = [](void *o) {
+        T *t = (T *)o;
+        (*t)();
+        t->~T();
+    };
+    h->size = need;
+    h->wrap = 0;
+    new (p + head) T(std::forward<F>(f));
+    s_csWrite += need;
+    s_csPublished.store(s_csWrite, std::memory_order_seq_cst);
+    nxVkCsWakeWorker();
+}
+
+template <class T> static std::vector<T> nxVkCsCopy(const T *p, uint32_t n)
+{
+    return p && n ? std::vector<T>(p, p + n) : std::vector<T>();
+}
+
+// The recorders, one per vkCmd* the backend uses
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
+                                                            VkSubpassContents c)
+{
+    VkRenderPassBeginInfo info = *bi;
+    std::vector<VkClearValue> clears = nxVkCsCopy(bi->pClearValues, bi->clearValueCount);
+    nxVkCsPush([=]() mutable {
+        info.pClearValues = clears.empty() ? nullptr : clears.data();
+        s_real.vkCmdBeginRenderPass(cb, &info, c);
+    });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdEndRenderPass(VkCommandBuffer cb)
+{
+    nxVkCsPush([=] { s_real.vkCmdEndRenderPass(cb); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p)
+{
+    nxVkCsPush([=] { s_real.vkCmdBindPipeline(cb, bp, p); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBindDescriptorSets(VkCommandBuffer cb, VkPipelineBindPoint bp,
+                                                               VkPipelineLayout layout, uint32_t first, uint32_t n,
+                                                               const VkDescriptorSet *sets, uint32_t nd,
+                                                               const uint32_t *offs)
+{
+    if (n <= 4 && nd <= 4) {
+        struct {
+            VkDescriptorSet s[4];
+            uint32_t o[4];
+        } a = {};
+        memcpy(a.s, sets, n * sizeof(VkDescriptorSet));
+        if (nd)
+            memcpy(a.o, offs, nd * sizeof(uint32_t));
+        nxVkCsPush([=] { s_real.vkCmdBindDescriptorSets(cb, bp, layout, first, n, a.s, nd, nd ? a.o : nullptr); });
+        return;
+    }
+    std::vector<VkDescriptorSet> s = nxVkCsCopy(sets, n);
+    std::vector<uint32_t> o = nxVkCsCopy(offs, nd);
+    nxVkCsPush([=] { s_real.vkCmdBindDescriptorSets(cb, bp, layout, first, n, s.data(), nd, nd ? o.data() : nullptr); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBindVertexBuffers(VkCommandBuffer cb, uint32_t first, uint32_t n,
+                                                              const VkBuffer *bufs, const VkDeviceSize *offs)
+{
+    if (n <= 2) {
+        struct {
+            VkBuffer b[2];
+            VkDeviceSize o[2];
+        } a = {};
+        memcpy(a.b, bufs, n * sizeof(VkBuffer));
+        memcpy(a.o, offs, n * sizeof(VkDeviceSize));
+        nxVkCsPush([=] { s_real.vkCmdBindVertexBuffers(cb, first, n, a.b, a.o); });
+        return;
+    }
+    std::vector<VkBuffer> b = nxVkCsCopy(bufs, n);
+    std::vector<VkDeviceSize> o = nxVkCsCopy(offs, n);
+    nxVkCsPush([=] { s_real.vkCmdBindVertexBuffers(cb, first, n, b.data(), o.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBindIndexBuffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off,
+                                                            VkIndexType t)
+{
+    nxVkCsPush([=] { s_real.vkCmdBindIndexBuffer(cb, b, off, t); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdDraw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv,
+                                                 uint32_t fi)
+{
+    nxVkCsPush([=] { s_real.vkCmdDraw(cb, vc, ic, fv, fi); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t inst, uint32_t fi,
+                                                        int32_t vo, uint32_t finst)
+{
+    nxVkCsPush([=] { s_real.vkCmdDrawIndexed(cb, ic, inst, fi, vo, finst); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetViewport(VkCommandBuffer cb, uint32_t first, uint32_t n,
+                                                        const VkViewport *v)
+{
+    if (n == 1) {
+        const VkViewport one = *v;
+        nxVkCsPush([=] { s_real.vkCmdSetViewport(cb, first, 1, &one); });
+        return;
+    }
+    std::vector<VkViewport> a = nxVkCsCopy(v, n);
+    nxVkCsPush([=] { s_real.vkCmdSetViewport(cb, first, n, a.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetScissor(VkCommandBuffer cb, uint32_t first, uint32_t n,
+                                                       const VkRect2D *r)
+{
+    if (n == 1) {
+        const VkRect2D one = *r;
+        nxVkCsPush([=] { s_real.vkCmdSetScissor(cb, first, 1, &one); });
+        return;
+    }
+    std::vector<VkRect2D> a = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdSetScissor(cb, first, n, a.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetDepthBias(VkCommandBuffer cb, float c, float cl, float s)
+{
+    nxVkCsPush([=] { s_real.vkCmdSetDepthBias(cb, c, cl, s); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetBlendConstants(VkCommandBuffer cb, const float c[4])
+{
+    struct {
+        float v[4];
+    } a;
+    memcpy(a.v, c, sizeof(a.v));
+    nxVkCsPush([=] { s_real.vkCmdSetBlendConstants(cb, a.v); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetStencilCompareMask(VkCommandBuffer cb, VkStencilFaceFlags f, uint32_t v)
+{
+    nxVkCsPush([=] { s_real.vkCmdSetStencilCompareMask(cb, f, v); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetStencilWriteMask(VkCommandBuffer cb, VkStencilFaceFlags f, uint32_t v)
+{
+    nxVkCsPush([=] { s_real.vkCmdSetStencilWriteMask(cb, f, v); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdSetStencilReference(VkCommandBuffer cb, VkStencilFaceFlags f, uint32_t v)
+{
+    nxVkCsPush([=] { s_real.vkCmdSetStencilReference(cb, f, v); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdPushConstants(VkCommandBuffer cb, VkPipelineLayout layout,
+                                                          VkShaderStageFlags st, uint32_t off, uint32_t size,
+                                                          const void *data)
+{
+    if (size <= 128) {
+        struct {
+            uint8_t b[128];
+        } a;
+        memcpy(a.b, data, size);
+        nxVkCsPush([=] { s_real.vkCmdPushConstants(cb, layout, st, off, size, a.b); });
+        return;
+    }
+    std::vector<uint8_t> a((const uint8_t *)data, (const uint8_t *)data + size);
+    nxVkCsPush([=] { s_real.vkCmdPushConstants(cb, layout, st, off, size, a.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags src,
+                                                            VkPipelineStageFlags dst, VkDependencyFlags dep,
+                                                            uint32_t nm, const VkMemoryBarrier *m, uint32_t nb,
+                                                            const VkBufferMemoryBarrier *b, uint32_t ni,
+                                                            const VkImageMemoryBarrier *i)
+{
+    std::vector<VkMemoryBarrier> vm = nxVkCsCopy(m, nm);
+    std::vector<VkBufferMemoryBarrier> vb = nxVkCsCopy(b, nb);
+    std::vector<VkImageMemoryBarrier> vi = nxVkCsCopy(i, ni);
+    nxVkCsPush([=] {
+        s_real.vkCmdPipelineBarrier(cb, src, dst, dep, nm, vm.empty() ? nullptr : vm.data(), nb,
+                                    vb.empty() ? nullptr : vb.data(), ni, vi.empty() ? nullptr : vi.data());
+    });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer b, VkImage img,
+                                                              VkImageLayout l, uint32_t n, const VkBufferImageCopy *r)
+{
+    std::vector<VkBufferImageCopy> v = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdCopyBufferToImage(cb, b, img, l, n, v.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdCopyImageToBuffer(VkCommandBuffer cb, VkImage img, VkImageLayout l,
+                                                              VkBuffer b, uint32_t n, const VkBufferImageCopy *r)
+{
+    std::vector<VkBufferImageCopy> v = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdCopyImageToBuffer(cb, img, l, b, n, v.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBlitImage(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d,
+                                                      VkImageLayout dl, uint32_t n, const VkImageBlit *r,
+                                                      VkFilter f)
+{
+    std::vector<VkImageBlit> v = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdBlitImage(cb, s, sl, d, dl, n, v.data(), f); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdCopyImage(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d,
+                                                      VkImageLayout dl, uint32_t n, const VkImageCopy *r)
+{
+    std::vector<VkImageCopy> v = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdCopyImage(cb, s, sl, d, dl, n, v.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdClearAttachments(VkCommandBuffer cb, uint32_t na,
+                                                             const VkClearAttachment *a, uint32_t nr,
+                                                             const VkClearRect *r)
+{
+    std::vector<VkClearAttachment> va = nxVkCsCopy(a, na);
+    std::vector<VkClearRect> vr = nxVkCsCopy(r, nr);
+    nxVkCsPush([=] { s_real.vkCmdClearAttachments(cb, na, va.data(), nr, vr.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdClearColorImage(VkCommandBuffer cb, VkImage img, VkImageLayout l,
+                                                            const VkClearColorValue *c, uint32_t n,
+                                                            const VkImageSubresourceRange *r)
+{
+    const VkClearColorValue col = *c;
+    std::vector<VkImageSubresourceRange> v = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdClearColorImage(cb, img, l, &col, n, v.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdClearDepthStencilImage(VkCommandBuffer cb, VkImage img, VkImageLayout l,
+                                                                   const VkClearDepthStencilValue *c, uint32_t n,
+                                                                   const VkImageSubresourceRange *r)
+{
+    const VkClearDepthStencilValue val = *c;
+    std::vector<VkImageSubresourceRange> v = nxVkCsCopy(r, n);
+    nxVkCsPush([=] { s_real.vkCmdClearDepthStencilImage(cb, img, l, &val, n, v.data()); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdResetQueryPool(VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n)
+{
+    nxVkCsPush([=] { s_real.vkCmdResetQueryPool(cb, p, f, n); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdWriteTimestamp(VkCommandBuffer cb, VkPipelineStageFlagBits st,
+                                                           VkQueryPool p, uint32_t q)
+{
+    nxVkCsPush([=] { s_real.vkCmdWriteTimestamp(cb, st, p, q); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdBeginQuery(VkCommandBuffer cb, VkQueryPool p, uint32_t q,
+                                                       VkQueryControlFlags f)
+{
+    nxVkCsPush([=] { s_real.vkCmdBeginQuery(cb, p, q, f); });
+}
+static VKAPI_ATTR void VKAPI_CALL nxCs_vkCmdEndQuery(VkCommandBuffer cb, VkQueryPool p, uint32_t q)
+{
+    nxVkCsPush([=] { s_real.vkCmdEndQuery(cb, p, q); });
+}
+static VKAPI_ATTR VkResult VKAPI_CALL nxCs_vkBeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo *bi)
+{
+    VkCommandBufferBeginInfo info = *bi;
+    info.pInheritanceInfo = nullptr;   // primary command buffers only
+    nxVkCsPush([=] { s_real.vkBeginCommandBuffer(cb, &info); });
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR VkResult VKAPI_CALL nxCs_vkEndCommandBuffer(VkCommandBuffer cb)
+{
+    nxVkCsPush([=] { s_real.vkEndCommandBuffer(cb); });
+    return VK_SUCCESS;
+}
+// The calls that need every recorded command made first
+static VKAPI_ATTR VkResult VKAPI_CALL nxCs_vkQueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo *si, VkFence f)
+{
+    nxVkCsDrain();
+    return s_real.vkQueueSubmit(q, n, si, f);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL nxCs_vkResetCommandPool(VkDevice d, VkCommandPool p, VkCommandPoolResetFlags f)
+{
+    nxVkCsDrain();
+    return s_real.vkResetCommandPool(d, p, f);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL nxCs_vkQueueWaitIdle(VkQueue q)
+{
+    nxVkCsDrain();
+    return s_real.vkQueueWaitIdle(q);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL nxCs_vkDeviceWaitIdle(VkDevice d)
+{
+    nxVkCsDrain();
+    return s_real.vkDeviceWaitIdle(d);
+}
+
+static void nxVkCsStop(void)
+{
+    if (!s_csOn)
+        return;
+    nxVkCsDrain();
+    {
+        std::lock_guard<std::mutex> lk(s_csMutex);
+        s_csQuit.store(true);
+        s_csWake.notify_all();
+    }
+    if (s_csThread.joinable())
+        s_csThread.join();
+    s_csOn = false;
+}
+
+// After the device's functions are loaded: point the vkCmd* functions at the recorders.
+static void nxVkCsStart(void)
+{
+    const char *e = getenv("T5_VK_CSTHREAD");
+    if (e && e[0] == '0') {
+        VKLOG("command stream thread off (T5_VK_CSTHREAD=0)\n");
+        return;
+    }
+    void *ring = nullptr;
+    if (posix_memalign(&ring, 64, NXVK_CS_BYTES) != 0 || !ring)
+        return;
+    s_csRing = (uint8_t *)ring;
+#define NXVK_CS_HOOK(name)          \
+    s_real.name = name;             \
+    name = (PFN_##name)nxCs_##name;
+    NXVK_CS_HOOK(vkCmdBeginRenderPass) NXVK_CS_HOOK(vkCmdEndRenderPass) NXVK_CS_HOOK(vkCmdBindPipeline)
+    NXVK_CS_HOOK(vkCmdBindDescriptorSets) NXVK_CS_HOOK(vkCmdBindVertexBuffers) NXVK_CS_HOOK(vkCmdBindIndexBuffer)
+    NXVK_CS_HOOK(vkCmdDraw) NXVK_CS_HOOK(vkCmdDrawIndexed) NXVK_CS_HOOK(vkCmdSetViewport)
+    NXVK_CS_HOOK(vkCmdSetScissor) NXVK_CS_HOOK(vkCmdSetDepthBias) NXVK_CS_HOOK(vkCmdSetBlendConstants)
+    NXVK_CS_HOOK(vkCmdSetStencilCompareMask) NXVK_CS_HOOK(vkCmdSetStencilWriteMask)
+    NXVK_CS_HOOK(vkCmdSetStencilReference) NXVK_CS_HOOK(vkCmdPushConstants) NXVK_CS_HOOK(vkCmdPipelineBarrier)
+    NXVK_CS_HOOK(vkCmdCopyBufferToImage) NXVK_CS_HOOK(vkCmdCopyImageToBuffer) NXVK_CS_HOOK(vkCmdBlitImage)
+    NXVK_CS_HOOK(vkCmdCopyImage) NXVK_CS_HOOK(vkCmdClearAttachments) NXVK_CS_HOOK(vkCmdClearColorImage)
+    NXVK_CS_HOOK(vkCmdClearDepthStencilImage) NXVK_CS_HOOK(vkCmdResetQueryPool) NXVK_CS_HOOK(vkCmdWriteTimestamp)
+    NXVK_CS_HOOK(vkCmdBeginQuery) NXVK_CS_HOOK(vkCmdEndQuery) NXVK_CS_HOOK(vkBeginCommandBuffer)
+    NXVK_CS_HOOK(vkEndCommandBuffer) NXVK_CS_HOOK(vkQueueSubmit) NXVK_CS_HOOK(vkResetCommandPool)
+    NXVK_CS_HOOK(vkQueueWaitIdle) NXVK_CS_HOOK(vkDeviceWaitIdle)
+#undef NXVK_CS_HOOK
+    s_csOn = true;
+    s_csThread = std::thread(nxVkCsWorker);
+    VKLOG("command stream thread on: Vulkan commands are recorded on a thread of their own\n");
+}
 
 // ===========================================================================
 // Device-wide state
@@ -2832,6 +3291,9 @@ static bool nxVkInitDevice(void)
     }
 #undef NXVK_LOAD_DEVICE
     vkGetDeviceQueue(s_dev, s_queueFamily, 0, &s_queue);
+    nxVkCsStart();
+    if (s_csOn)
+        atexit(nxVkCsStop);
 
     s_hasBC = s_featuresOn.textureCompressionBC;
     if (!nxVkFormatFeature(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))

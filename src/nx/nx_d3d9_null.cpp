@@ -7044,11 +7044,16 @@ HRESULT IDirect3DDevice9::SetScissorRect(const RECT *rect)
 HRESULT IDirect3DDevice9::DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) { nxDrawFlushPendingAt(__PRETTY_FUNCTION__); ++s_nDrawPrim; return D3D_OK; }
 // MinVertexIndex and NumVertices are dropped: they describe the range for the
 // driver to validate or copy, and glDrawElementsBaseVertex needs neither.
+static u64 s_drawTicks;   // the CPU time of the indexed draws, for the periodic report
+static unsigned s_drawsSinceReport;
 HRESULT IDirect3DDevice9::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT baseVertexIndex,
                                               UINT, UINT, UINT startIndex, UINT primCount)
 {
     ++s_nDrawIndexed;
+    ++s_drawsSinceReport;
+    const u64 t0 = armGetSystemTick();
     nxGlDrawIndexed(type, baseVertexIndex, startIndex, primCount);
+    s_drawTicks += armGetSystemTick() - t0;
     return D3D_OK;
 }
 HRESULT IDirect3DDevice9::DrawPrimitiveUP(D3DPRIMITIVETYPE, UINT, const void *, UINT) { nxDrawFlushPendingAt(__PRETTY_FUNCTION__); ++s_nDrawPrimUP; return D3D_OK; }
@@ -7622,6 +7627,11 @@ HRESULT IDirect3DSwapChain9::Present(const RECT *, const RECT *, HWND, const voi
                    s_shaderBuilds, s_progCacheHits, s_progCacheStores,
                    armTicksToNs(s_shaderBuildTicks) / 1e6,
                    armTicksToNs(s_shaderBuildMaxTicks) / 1e6);
+        if (s_lastReportTick && frames)
+            printf("[nx-gl] CPU: %.0f draws, %.1f ms in them a frame\n", (double)s_drawsSinceReport / frames,
+                   armTicksToNs(s_drawTicks) / 1e6 / frames);
+        s_drawTicks = 0;
+        s_drawsSinceReport = 0;
         if (s_warmBuilt)
             printf("[nx-gl] warm-up: %u programs built ahead of use, %.1f ms (%u this run, %u pairs listed)\n",
                    s_warmBuilt, armTicksToNs(s_warmTicks) / 1e6, s_warmBuiltTotal, (unsigned)s_warmPairs.size());

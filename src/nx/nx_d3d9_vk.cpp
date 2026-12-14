@@ -738,7 +738,9 @@ struct NxVkQuery {
     unsigned frame = 0;
     uint32_t result = 0;
     int state = 0;   // 0 never issued, 1 begun, 2 ended and pending, 3 result read
+    bool counted = false;   // it has a result from an earlier issue
 };
+static unsigned s_occFlushWaits;   // GetData(FLUSH) on a query of the frame being recorded: a wait for the GPU
 
 // Opens a pool slot for the active occlusion query, inside the current render pass.
 static void nxVkOccOpen(void)
@@ -770,6 +772,7 @@ static void nxVkOccRead(NxVkQuery *q)
             sum += n;
     }
     q->result = (uint32_t)std::min<uint64_t>(sum, 0xFFFFFFFFu);
+    q->counted = true;
     q->slots.clear();
     q->state = 3;
 }
@@ -789,6 +792,7 @@ static void nxVkOccFrameBegin(NxVkFrame &f)
                 sum += n;
         }
         old.first->result = (uint32_t)std::min<uint64_t>(sum, 0xFFFFFFFFu);
+        old.first->counted = true;
     }
     f.occOld.clear();
     if (s_occPool && f.occUsed)
@@ -4641,6 +4645,10 @@ static void nxVkReport(void)
         v = 0.0;
     s_profFrames = 0;
     s_profFrameMs = s_profDrawMs = 0.0;
+    if (s_occFlushWaits) {
+        VKLOG("%u waits for the GPU to read an occlusion query\n", s_occFlushWaits);
+        s_occFlushWaits = 0;
+    }
     if (s_cachedPipes) {
         VKLOG("%u pipelines straight from the cache\n", s_cachedPipes);
         s_cachedPipes = 0;
@@ -5507,7 +5515,16 @@ HRESULT IDirect3DQuery9::GetData(void *data, DWORD size, DWORD flags)
             if (q->serial >= s_serial) {   // still being recorded
                 if (!(flags & D3DGETDATA_FLUSH))
                     return S_FALSE;
-                nxVkFlushAndWait();        // only the start-up calibration reads a query in its own frame
+                // Split-screen reads queries in the frame that issued them, with FLUSH: a wait for the GPU each
+                // time, 4-5 ms a frame. Give the last count, as for a frame in flight; wait only for a query that
+                // never counted (the start-up calibration).
+                if (q->counted) {
+                    if (data && size >= sizeof(DWORD))
+                        *(DWORD *)data = q->result;
+                    return S_OK;
+                }
+                ++s_occFlushWaits;
+                nxVkFlushAndWait();
             } else if (q->serial > s_completed) {
                 // A frame the GPU has not finished. The game spins on GetData until it has a result (coronas, the
                 // sun), so waiting here made the CPU wait for the GPU every frame: 0.22 lost 20-30% on fast GPUs.

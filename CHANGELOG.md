@@ -6,6 +6,8 @@
 - **All of Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
 
 ### Fixes
+- Split-screen: the lower player's view no longer zooms when the upper player aims; each view has its own field of view.
+- Split-screen on native Vulkan: occlusion queries read in the frame that issued them no longer wait for the GPU (4-5 ms a frame).
 - Zombies: bots hold and fire the weapons the game gives them. A weapon switch is answered by the player's client, which a bot does not have, so bots stayed empty-handed.
 - Script `iprintln` and `iprintlnbold` messages also go to the log, for debugging mods.
 - Zombies: `self.name` on a player gives the player's name, as on Plutonium (stock SP only had `playername`). Bot scripts printed and compared undefined names.

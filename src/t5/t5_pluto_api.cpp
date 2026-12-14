@@ -182,12 +182,19 @@ void ScrBotAngles(scr_entref_t entref)
     b.custom = true;
     Scr_GetVector(0, b.angles, kInst);
     b.hasAngles = true;
+    if (T5_Pluto_DebugSample(2))
+        Com_Printf(23, "[t5] botAngles %.0f %.0f\n", b.angles[0], b.angles[1]);
 }
 
 void ScrBotAction(scr_entref_t entref)
 {
     BotState &b = Bot(entref);
     char prefix;
+    if (Scr_GetNumParam(kInst) >= 1 && Scr_GetType(0, kInst) == VAR_STRING) {
+        const char *name = Scr_GetString(0, kInst);
+        if ((strstr(name, "fire") || strstr(name, "attack")) && name[0] == '+' && T5_Pluto_DebugSample(3))
+            Com_Printf(23, "[t5] botAction %s\n", name);
+    }
     const Input *in = ParseAction(&prefix, false);
     b.custom = true;
     if (in)
@@ -1285,6 +1292,24 @@ void (*T5_Pluto_ApiMethod(const char *name))(scr_entref_t)
         if (!strcmp(name, m.name))
             return m.fn;
     return nullptr;
+}
+
+// Bot script debugging (bo1_bots_debug or t5_scriptDebug set): a sample of what some builtins answered, the first
+// 20 calls of each kind and then one in 200
+bool T5_Pluto_DebugSample(int kind)
+{
+    static int s_lastCheck, s_on;
+    static unsigned s_calls[8];
+    const int now = Sys_Milliseconds();
+    if (now - s_lastCheck > 1000 || !s_lastCheck) {
+        s_lastCheck = now;
+        const dvar_s *a = Dvar_FindVar("bo1_bots_debug"), *b = Dvar_FindVar("t5_scriptDebug");
+        s_on = (a && atoi(Dvar_DisplayableValue(a)) != 0) || (b && atoi(Dvar_DisplayableValue(b)) != 0);
+    }
+    if (!s_on || kind < 0 || kind >= 8)
+        return false;
+    const unsigned n = s_calls[kind]++;
+    return n < 20 || n % 200 == 0;
 }
 
 // A weapon change is the client's to make: the server asks with a reliable command ('a' weapon, 'C' offhand,

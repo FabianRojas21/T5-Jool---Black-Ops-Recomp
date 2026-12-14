@@ -26,6 +26,7 @@ void (*T5_Pluto_ApiMethod(const char *name))(scr_entref_t);
 bool T5_Pluto_BotName(char *name, int nameSize, char *clan, int clanSize, const char *const *inUse, int inUseCount);
 // SV_AddTestClient: a new bot starts under the bot AI, with no script control.
 void T5_Pluto_BotConnect(int clientNum);
+bool T5_Pluto_DebugSample(int kind);   // 0 sighttracepassed, 1 getaispeciesarray, 2 botangles
 void T5_Pluto_BotServerCommand(int clientNum, const char *text);
 // SV_UpdateBots: the usercmd a bot plays this frame, as its script controls set it.
 struct usercmd_s;

@@ -6,6 +6,8 @@
 #include <ui/ui_main.h>
 #include <qcommon/com_clients.h>
 #include "cl_main.h"
+#include <cgame/cg_camera.h>
+#include <cmath>
 
 // Client zero remains active for the frontend, including before profile sign-in.
 int __cdecl CL_LocalClient_GetActiveCount()
@@ -304,6 +306,8 @@ void CL_SplitGuestApplyHostViewport(refdef_s *view)
     view->splitscreen = true;
 }
 
+static float s_guestLastPosFrac;
+
 void CL_SplitGuestRender()
 {
 #ifdef KISAK_NX
@@ -323,9 +327,21 @@ void CL_SplitGuestRender()
     view = host->refdef;
     view.x = bounds.x; view.y = bounds.y;
     view.width = bounds.width; view.height = bounds.height;
+    const playerState_s &player = clients[1].snap.ps;
+    {
+        // The guest's own field of view: the host's refdef carries the host's aim-down-sight zoom, so the
+        // lower screen zoomed whenever the upper player aimed. CG_GetViewFov reads the guest's state.
+        cg_s *guest = CG_GetLocalClientGlobals(1);
+        const playerState_s *predicted = CL_SplitGuestPredictedState();
+        guest->predictedPlayerState = predicted ? *predicted : player;
+        guest->playerEntity.bPositionToADS = guest->predictedPlayerState.fWeaponPosFrac >= s_guestLastPosFrac;
+        s_guestLastPosFrac = guest->predictedPlayerState.fWeaponPosFrac;
+        const float fov = static_cast<float>(CG_GetViewFov(1));
+        if (fov > 1.0f && fov < 170.0f)
+            view.tanHalfFovY = std::tan(fov * 0.5f * 0.017453292f) * 0.75f;
+    }
     view.tanHalfFovX = view.tanHalfFovY * CG_GetLocalClientStaticGlobals(0)->viewAspect
         * cls.vidConfig.displayHeight / bounds.height;
-    const playerState_s &player = clients[1].snap.ps;
     std::memcpy(view.vieworg, player.origin, sizeof(view.vieworg));
     view.vieworg[2] += player.viewHeightCurrent;
     view.playerTeleported = !s_splitGuestViewSubmitted;

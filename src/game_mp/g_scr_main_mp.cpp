@@ -8711,11 +8711,15 @@ void __cdecl Scr_SightTracePassed()
     col_context_t context(iClipMask);
     context.passEntityNum0 = iIgnoreEntNum;
     SV_SightTracePoint(&hitNum, vStart, vEnd, &context);
+    const int t5Traced = hitNum;
     if ( hitNum == 0
         && FX_GetClientVisibility(fx_serverVisClient, vStart, vEnd) < 0.2f )
     {
         hitNum = 1;
     }
+    if (T5_Pluto_DebugSample(0))
+        Com_Printf(23, "[t5] sightTracePassed (%.0f %.0f %.0f) -> (%.0f %.0f %.0f) mask %x: hit %d%s\n", vStart[0], vStart[1],
+                   vStart[2], vEnd[0], vEnd[1], vEnd[2], iClipMask, t5Traced, t5Traced != hitNum ? ", blocked by smoke" : "");
     Scr_AddBool(hitNum == 0, SCRIPTINSTANCE_SERVER);
 }
 #else
@@ -19970,6 +19974,7 @@ static void __cdecl GScr_GetAISpeciesArray_SP()
         }
     }
 
+    int t5Count = 0;
     Scr_MakeArray(SCRIPTINSTANCE_SERVER);
     for ( actor_s *actor = Actor_FirstActor(teamFlags); actor; actor = Actor_NextActor(actor, teamFlags) )
     {
@@ -19980,7 +19985,10 @@ static void __cdecl GScr_GetAISpeciesArray_SP()
 
         Scr_AddEntity(actor->ent, SCRIPTINSTANCE_SERVER);
         Scr_AddArray(SCRIPTINSTANCE_SERVER);
+        ++t5Count;
     }
+    if (T5_Pluto_DebugSample(1))
+        Com_Printf(23, "[t5] getAISpeciesArray teams %x: %d alive\n", teamFlags, t5Count);
 }
 // ---------------------------------------------------------------------------
 // WeaponFightDist( <weapon> ) / WeaponMaxDist( <weapon> ) -- SP only. REAL BODIES

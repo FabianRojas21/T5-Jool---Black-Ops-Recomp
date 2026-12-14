@@ -894,6 +894,37 @@ static unsigned s_totalPipelines, s_presents;
 static bool s_profOn;
 static unsigned s_profFrames;
 static double s_profDrawMs, s_profFrameMs, s_profLastPresent;
+// Time inside the device's calls by kind; what the frame has besides is the engine's own (or a wait on it)
+enum { NXVK_P_PRESENT, NXVK_P_DRAW, NXVK_P_TARGET, NXVK_P_LOCK, NXVK_P_QUERY, NXVK_P_STATE, NXVK_P_COUNT };
+static double s_profMs[NXVK_P_COUNT];
+static std::thread::id s_profThread;
+static int s_profDepth;
+struct NxVkProf {
+    int b;
+    double t0;
+    explicit NxVkProf(int bucket) : b(-1), t0(0.0)
+    {
+        if (!s_profOn || s_profDepth || std::this_thread::get_id() != s_profThread)
+            return;
+        b = bucket;
+        ++s_profDepth;
+        t0 = nxVkNowMs_();
+    }
+    ~NxVkProf()
+    {
+        if (b < 0)
+            return;
+        --s_profDepth;
+        s_profMs[b] += nxVkNowMs_() - t0;
+    }
+    static double nxVkNowMs_(void)
+    {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+    }
+};
+#define NXVK_PROF(bucket) NxVkProf nxVkProf_(bucket)
 
 static double nxVkNowMs(void)
 {
@@ -4075,6 +4106,7 @@ HRESULT IDirect3DDevice9::GetRenderTargetData(IDirect3DSurface9 *rt, IDirect3DSu
 HRESULT IDirect3DDevice9::StretchRect(IDirect3DSurface9 *srcS, const RECT *srcRect, IDirect3DSurface9 *dstS,
                                       const RECT *dstRect, D3DTEXTUREFILTERTYPE filter)
 {
+    NXVK_PROF(NXVK_P_TARGET);
     NxVkSurface *src = (NxVkSurface *)srcS, *dst = (NxVkSurface *)dstS;
     if (s_vkFailed || !src || !dst || !src->owner || !dst->owner || !src->owner->image || !dst->owner->image
         || src->owner == dst->owner)
@@ -4145,6 +4177,7 @@ static void nxVkClearRects(DWORD flags, D3DCOLOR color, float z, DWORD stencil, 
 
 HRESULT IDirect3DDevice9::Clear(DWORD count, const D3DRECT *rects, DWORD flags, D3DCOLOR color, float z, DWORD stencil)
 {
+    NXVK_PROF(NXVK_P_TARGET);
     if (s_vkFailed || !s_rt || !s_rt->owner || (!s_rt->owner->image && !s_rt->owner->vf.nullRt))
         return D3D_OK;
     if (s_rt->owner->vf.nullRt)
@@ -4235,6 +4268,7 @@ HRESULT IDirect3DDevice9::ColorFill(IDirect3DSurface9 *surface, const RECT *rect
 
 HRESULT IDirect3DDevice9::SetRenderTarget(DWORD index, IDirect3DSurface9 *rt)
 {
+    NXVK_PROF(NXVK_P_TARGET);
     if (index)
         return D3D_OK;   // one target, as in the OpenGL ES layer
     NxVkSurface *s = (NxVkSurface *)rt;
@@ -4396,6 +4430,7 @@ static void nxVkResolveDepth(void)
 
 HRESULT IDirect3DDevice9::SetRenderState(D3DRENDERSTATETYPE state, DWORD value)
 {
+    NXVK_PROF(NXVK_P_STATE);
     if (state == D3DRS_POINTSIZE && value == 0x7FA05000u)
         nxVkResolveDepth();
     if ((unsigned)state < NXVK_RS) s_rs[state] = value;
@@ -4408,6 +4443,7 @@ HRESULT IDirect3DDevice9::GetRenderState(D3DRENDERSTATETYPE state, DWORD *value)
 }
 HRESULT IDirect3DDevice9::SetTexture(DWORD stage, IDirect3DBaseTexture9 *texture)
 {
+    NXVK_PROF(NXVK_P_STATE);
     NxVkTexture *t = (NxVkTexture *)texture;
     if (t && t->magic != NXVK_TEX_MAGIC)
         t = nullptr;
@@ -4420,6 +4456,7 @@ HRESULT IDirect3DDevice9::SetTexture(DWORD stage, IDirect3DBaseTexture9 *texture
 HRESULT IDirect3DDevice9::SetTextureStageState(DWORD, D3DTEXTURESTAGESTATETYPE, DWORD) { return D3D_OK; }
 HRESULT IDirect3DDevice9::SetSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type, DWORD value)
 {
+    NXVK_PROF(NXVK_P_STATE);
     unsigned slot = sampler < NXVK_SAMPLERS ? sampler
                   : sampler >= NXVK_VTX_SAMPLER0 && sampler < NXVK_VTX_SAMPLER0 + NXVK_VS_SAMPLERS
                   ? NXVK_SAMPLERS + sampler - NXVK_VTX_SAMPLER0 : ~0u;
@@ -4435,6 +4472,7 @@ HRESULT IDirect3DDevice9::SetScissorRect(const RECT *rect)
 
 HRESULT IDirect3DDevice9::DrawPrimitive(D3DPRIMITIVETYPE type, UINT startVertex, UINT prims)
 {
+    NXVK_PROF(NXVK_P_DRAW);
     if (!prims || !nxVkDrawSetup(type, nullptr))
         return D3D_OK;
     vkCmdDraw(nxVkCmd(), nxVkIndexCount(type, prims), 1, startVertex, 0);
@@ -4443,6 +4481,7 @@ HRESULT IDirect3DDevice9::DrawPrimitive(D3DPRIMITIVETYPE type, UINT startVertex,
 HRESULT IDirect3DDevice9::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT baseVertex, UINT, UINT, UINT startIndex,
                                               UINT prims)
 {
+    NXVK_PROF(NXVK_P_DRAW);
     if (!prims || !s_ib || !s_ib->mem)
         return D3D_OK;
     if (!nxVkDrawSetup(type, nullptr))
@@ -4462,6 +4501,7 @@ HRESULT IDirect3DDevice9::DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT baseVe
 }
 HRESULT IDirect3DDevice9::DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT prims, const void *data, UINT stride)
 {
+    NXVK_PROF(NXVK_P_DRAW);
     if (!prims || !data || !stride || s_vkFailed)
         return D3D_OK;
     const UINT n = nxVkIndexCount(type, prims);
@@ -4490,6 +4530,7 @@ HRESULT IDirect3DDevice9::SetVertexShader(IDirect3DVertexShader9 *shader)
 }
 HRESULT IDirect3DDevice9::SetVertexShaderConstantF(UINT start, const float *data, UINT count)
 {
+    NXVK_PROF(NXVK_P_STATE);
     if (!data || start >= NXVK_CONST_ROWS)
         return D3D_OK;
     count = std::min(count, NXVK_CONST_ROWS - start);
@@ -4506,6 +4547,7 @@ HRESULT IDirect3DDevice9::SetPixelShader(IDirect3DPixelShader9 *shader)
 }
 HRESULT IDirect3DDevice9::SetPixelShaderConstantF(UINT start, const float *data, UINT count)
 {
+    NXVK_PROF(NXVK_P_STATE);
     if (!data || start >= NXVK_CONST_ROWS)
         return D3D_OK;
     count = std::min(count, NXVK_CONST_ROWS - start);
@@ -4572,6 +4614,7 @@ static void nxVkReport(void)
         }
         s_profLastPresent = now;
         s_profOn = s_stat.frames + 60 >= every;
+        s_profThread = std::this_thread::get_id();
     }
     if (s_stat.frames < every)
         return;
@@ -4585,7 +4628,17 @@ static void nxVkReport(void)
         const double frame = s_profFrameMs / s_profFrames, draws = s_profDrawMs / s_profFrames;
         VKLOG("last %u frames: %.1f ms a frame (%.0f fps), %.1f ms of it preparing draws on the render thread\n",
               s_profFrames, frame, frame > 0.0 ? 1000.0 / frame : 0.0, draws);
+        double in = 0.0;
+        for (double v : s_profMs)
+            in += v;
+        const double n = s_profFrames;
+        VKLOG("  in the device a frame: draws %.1f, state and constants %.1f, targets and clears %.1f, locks %.1f, "
+              "queries %.1f, present %.1f ms; the engine's own %.1f ms\n",
+              s_profMs[NXVK_P_DRAW] / n, s_profMs[NXVK_P_STATE] / n, s_profMs[NXVK_P_TARGET] / n,
+              s_profMs[NXVK_P_LOCK] / n, s_profMs[NXVK_P_QUERY] / n, s_profMs[NXVK_P_PRESENT] / n, frame - in / n);
     }
+    for (double &v : s_profMs)
+        v = 0.0;
     s_profFrames = 0;
     s_profFrameMs = s_profDrawMs = 0.0;
     if (s_cachedPipes) {
@@ -5062,6 +5115,7 @@ static void nxVkHudDraw(NxVkSurface *bb)
 
 static HRESULT nxVkPresent(DWORD flags)
 {
+    NXVK_PROF(NXVK_P_PRESENT);
     if (s_vkFailed)
         return D3D_OK;
     ++s_presents;
@@ -5203,6 +5257,7 @@ static void nxVkMarkDirty(NxVkTexture *t, UINT face, UINT level)
 
 HRESULT IDirect3DSurface9::LockRect(D3DLOCKED_RECT *lr, const RECT *rect, DWORD)
 {
+    NXVK_PROF(NXVK_P_LOCK);
     NxVkSurface *s = (NxVkSurface *)this;
     void *base = s->owner ? nxVkLevelBits(s->owner, s->face, s->level) : s->bits;
     if (!base)
@@ -5213,6 +5268,7 @@ HRESULT IDirect3DSurface9::LockRect(D3DLOCKED_RECT *lr, const RECT *rect, DWORD)
 }
 HRESULT IDirect3DSurface9::UnlockRect()
 {
+    NXVK_PROF(NXVK_P_LOCK);
     NxVkSurface *s = (NxVkSurface *)this;
     if (s->owner)
         nxVkMarkDirty(s->owner, s->face, s->level);
@@ -5256,10 +5312,12 @@ static void nxVkLevelDesc(NxVkTexture *t, UINT level, D3DSURFACE_DESC *d)
 
 HRESULT IDirect3DTexture9::LockRect(UINT level, D3DLOCKED_RECT *lr, const RECT *rect, DWORD)
 {
+    NXVK_PROF(NXVK_P_LOCK);
     return nxVkLockLevel((NxVkTexture *)this, 0, level, lr, rect);
 }
 HRESULT IDirect3DTexture9::UnlockRect(UINT level)
 {
+    NXVK_PROF(NXVK_P_LOCK);
     nxVkMarkDirty((NxVkTexture *)this, 0, level);
     return D3D_OK;
 }
@@ -5359,6 +5417,7 @@ static HRESULT nxVkBufferLock(NxVkBuffer *b, UINT offset, UINT size, void **data
 
 HRESULT IDirect3DVertexBuffer9::Lock(UINT offset, UINT size, void **data, DWORD flags)
 {
+    NXVK_PROF(NXVK_P_LOCK);
     return nxVkBufferLock((NxVkBuffer *)this, offset, size, data, flags);
 }
 HRESULT IDirect3DVertexBuffer9::Unlock() { return D3D_OK; }
@@ -5374,6 +5433,7 @@ HRESULT IDirect3DVertexBuffer9::GetDesc(D3DVERTEXBUFFER_DESC *d)
 }
 HRESULT IDirect3DIndexBuffer9::Lock(UINT offset, UINT size, void **data, DWORD flags)
 {
+    NXVK_PROF(NXVK_P_LOCK);
     return nxVkBufferLock((NxVkBuffer *)this, offset, size, data, flags);
 }
 HRESULT IDirect3DIndexBuffer9::Unlock() { return D3D_OK; }
@@ -5396,6 +5456,7 @@ HRESULT IDirect3DVertexDeclaration9::GetDeclaration(D3DVERTEXELEMENT9 *decl, UIN
 }
 HRESULT IDirect3DQuery9::Issue(DWORD flags)
 {
+    NXVK_PROF(NXVK_P_QUERY);
     NxVkQuery *q = (NxVkQuery *)this;
     if (q->type != D3DQUERYTYPE_OCCLUSION || !s_occPool)
         return D3D_OK;
@@ -5437,6 +5498,7 @@ HRESULT IDirect3DQuery9::Issue(DWORD flags)
 // Events and timestamps complete at once; occlusion queries count the samples drawn between BEGIN and END.
 HRESULT IDirect3DQuery9::GetData(void *data, DWORD size, DWORD flags)
 {
+    NXVK_PROF(NXVK_P_QUERY);
     NxVkQuery *q = (NxVkQuery *)this;
     if (q->type == D3DQUERYTYPE_OCCLUSION && s_occPool) {
         if (q->state == 1)

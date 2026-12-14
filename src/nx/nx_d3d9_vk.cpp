@@ -3623,7 +3623,18 @@ static bool nxVkDrawSetupImpl(D3DPRIMITIVETYPE type, const NxVkRingSlice *upVb)
     }
     NxVkPipeKey k;
     nxVkPipeKey(&k, type);
-    VkPipeline p = nxVkPipeline(k);
+    // Most draws keep the last draw's state: skip the map lookup then (the key is memset, padding included)
+    static NxVkPipeKey s_lastKey;
+    static VkPipeline s_lastPipe = VK_NULL_HANDLE;
+    VkPipeline p;
+    if (s_lastPipe && !memcmp(&k, &s_lastKey, sizeof(k))) {
+        p = s_lastPipe;
+    } else {
+        p = nxVkPipeline(k);
+        const bool real = p && p != (VkPipeline)(uintptr_t)NXVK_PIPE_PENDING;
+        s_lastKey = k;
+        s_lastPipe = real ? p : VK_NULL_HANDLE;
+    }
     if (!p || p == (VkPipeline)(uintptr_t)NXVK_PIPE_PENDING) {
         ++s_stat.skipped;
         return false;

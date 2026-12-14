@@ -6,6 +6,8 @@
 - **All of Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
 
 ### Fixes
+- Zombies: bots hold and fire the weapons the game gives them. A weapon switch is answered by the player's client, which a bot does not have, so bots stayed empty-handed.
+- Script `iprintln` and `iprintlnbold` messages also go to the log, for debugging mods.
 - Zombies: `self.name` on a player gives the player's name, as on Plutonium (stock SP only had `playername`). Bot scripts printed and compared undefined names.
 - **Vulkan native back to 0.21 speed**: the new occlusion queries (sun flare, lamp glows) made the CPU wait for the GPU every frame; they now use the latest finished count. Model detail at a wide FOV is a middle ground between 0.21 and 0.22
 - **Blinking lights with Effects reduced** (the Low and Medium presets): the perk machines' lights and other steady glows no longer blink on and off

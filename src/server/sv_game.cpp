@@ -1,3 +1,4 @@
+#include <t5/t5_pluto.h>
 #include "sv_game.h"
 #include <cmath>
 #include <bgame/bg_local.h>
@@ -104,7 +105,11 @@ void __cdecl SV_GameSendServerCommand(int clientNum, svscmd_type type, const cha
             __debugbreak();
         }
         if ( clientNum >= 0 && clientNum < com_maxclients->current.integer )
+        {
+            if (svs.clients[clientNum].bIsTestClient)
+                T5_Pluto_BotServerCommand(clientNum, text);   // T5Jool: the weapon changes a bot's client would make
             SV_SendServerCommand(&svs.clients[clientNum], type, "%s", text);
+        }
     }
 }
 

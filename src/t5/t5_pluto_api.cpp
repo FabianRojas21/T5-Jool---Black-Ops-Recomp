@@ -1287,10 +1287,46 @@ void (*T5_Pluto_ApiMethod(const char *name))(scr_entref_t)
     return nullptr;
 }
 
+// A weapon change is the client's to make: the server asks with a reliable command ('a' weapon, 'C' offhand,
+// G_SelectWeaponIndex) and the client puts it in its next usercmd. A bot has no client, so it kept the weapon it
+// spawned with -- none -- and pressing fire did nothing. Answer for it.
+static int s_botWeapon[64] = { -1 }, s_botOffhand[64] = { -1 };
+static bool s_botSelInit;
+
+static void BotSelInit(void)
+{
+    if (s_botSelInit)
+        return;
+    s_botSelInit = true;
+    for (int i = 0; i < 64; ++i)
+        s_botWeapon[i] = s_botOffhand[i] = -1;
+}
+
+void T5_Pluto_BotServerCommand(int clientNum, const char *text)
+{
+    if (clientNum < 0 || clientNum >= 64 || !text || (text[0] != 'a' && text[0] != 'C') || text[1] != ' ')
+        return;
+    BotSelInit();
+    char *end = nullptr;
+    const long v = strtol(text + 2, &end, 10);
+    if (end == text + 2 || v < 0 || v > 0xFFFF)
+        return;
+    if (text[0] == 'a') {
+        if (s_botWeapon[clientNum] != (int)v)
+            Com_Printf(23, "[t5] bot %d: weapon %ld selected by the game\n", clientNum, v);
+        s_botWeapon[clientNum] = (int)v;
+    } else {
+        s_botOffhand[clientNum] = (int)v;
+    }
+}
+
 void T5_Pluto_BotConnect(int clientNum)
 {
-    if (clientNum >= 0 && clientNum < 64)
+    if (clientNum >= 0 && clientNum < 64) {
         s_bots[clientNum] = BotState();
+        BotSelInit();
+        s_botWeapon[clientNum] = s_botOffhand[clientNum] = -1;
+    }
 }
 
 void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
@@ -1302,6 +1338,15 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     const gclient_s *client = ent->client;
     if (!client)
         return;
+#ifdef KISAK_SP   // multiplayer bots choose their weapons in SV_BotThink
+    BotSelInit();
+    if (s_botWeapon[clientNum] >= 0)
+        cmd->weapon = (unsigned short)s_botWeapon[clientNum];
+    else if (!cmd->weapon)
+        cmd->weapon = (unsigned short)client->ps.weapon;
+    if (s_botOffhand[clientNum] >= 0)
+        cmd->offHandIndex = (unsigned short)s_botOffhand[clientNum];
+#endif
     if (b.custom) {
         cmd->forwardmove = (char)b.forward;
         cmd->rightmove = (char)b.right;
@@ -1311,7 +1356,6 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
         cmd->meleeChargeDist = (unsigned char)b.meleeDist;
         cmd->pitchmove = (char)b.remotePitch;
         cmd->yawmove = (char)b.remoteYaw;
-        cmd->weapon = (unsigned short)client->ps.weapon;
         SetCmdAngles(cmd, client, b.hasAngles ? b.angles : client->ps.viewangles);
     } else if (b.overrides) {
         if (b.overrides & OV_MOVE) {
@@ -1327,7 +1371,7 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
             cmd->meleeChargeDist = (unsigned char)b.meleeDist;
         }
         if (b.overrides & OV_WEAPON)
-            cmd->weapon = (unsigned short)(b.weapon < 0 ? client->ps.weapon : b.weapon);
+            cmd->weapon = (unsigned short)(b.weapon < 0 ? cmd->weapon : b.weapon);
         if (b.overrides & OV_ANGLES)
             SetCmdAngles(cmd, client, b.angles);
         else if (b.overrides & OV_AIM_FREEZE)
@@ -1340,16 +1384,16 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     if (!(b.overrides & OV_AIM_FREEZE))
         for (int i = 0; i < 3; ++i)
             b.lastAngles[i] = client->ps.viewangles[i];
-    // what the script makes the bot do: every 5 s for its first 2 minutes, to debug bot scripts
+    // what the script makes the bot do: every 2 s for its first 2 minutes, to debug bot scripts
     static int s_nextLog[64], s_logs[64];
-    if (s_logs[clientNum] < 24 && svs.time >= s_nextLog[clientNum]) {
-        s_nextLog[clientNum] = svs.time + 5000;
+    if (s_logs[clientNum] < 60 && svs.time >= s_nextLog[clientNum]) {
+        s_nextLog[clientNum] = svs.time + 2000;
         ++s_logs[clientNum];
-        Com_Printf(23, "[t5] bot %d: %s move %d %d buttons %08x %08x aim %.0f %.0f at %.0f %.0f %.0f health %d pm %d\n",
+        Com_Printf(23, "[t5] bot %d: %s move %d %d buttons %08x %08x aim %.0f %.0f at %.0f %.0f %.0f health %d pm %d weapon %d state %d\n",
                    clientNum, b.custom ? "script" : (b.overrides ? "override" : "idle"), (int)cmd->forwardmove,
                    (int)cmd->rightmove, cmd->button_bits.array[0], cmd->button_bits.array[1], b.hasAngles ? b.angles[0] : 0.0f,
                    b.hasAngles ? b.angles[1] : 0.0f, client->ps.origin[0], client->ps.origin[1], client->ps.origin[2],
-                   ent->health, client->ps.pm_type);
+                   ent->health, client->ps.pm_type, (int)client->ps.weapon, (int)client->ps.weaponstate);
     }
 }
 

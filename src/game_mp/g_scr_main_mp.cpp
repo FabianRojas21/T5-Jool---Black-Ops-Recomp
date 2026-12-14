@@ -1447,10 +1447,22 @@ void __cdecl Scr_VerifyWeaponIndex(int weaponIndex, const char *weaponName)
     }
 }
 
+// T5Jool: script prints also go to the log, for debugging mods (their debug output is usually iprintln)
+static void T5_LogScriptPrint(const char *kind)
+{
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) < 1)
+        return;
+    const int type = Scr_GetType(0, SCRIPTINSTANCE_SERVER);
+    if (type == VAR_STRING || type == VAR_ISTRING)
+        Com_Printf(23, "[t5] %s: %s\n", kind, type == VAR_STRING ? Scr_GetString(0, SCRIPTINSTANCE_SERVER)
+                                                                   : Scr_GetIString(0, SCRIPTINSTANCE_SERVER));
+}
+
 void iprintln()
 {
     const char *v0; // eax
 
+    T5_LogScriptPrint("iprintln");
     v0 = va("%c", 102);
     Scr_MakeGameMessage(-1, v0);
 }
@@ -1459,6 +1471,7 @@ void iprintlnbold()
 {
     const char *v0; // eax
 
+    T5_LogScriptPrint("iprintlnbold");
     v0 = va("%c", 103);
     Scr_MakeGameMessage(-1, v0);
 }

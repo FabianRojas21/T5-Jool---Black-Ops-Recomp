@@ -334,6 +334,12 @@ void __cdecl CL_SetUserCmdVehicle(
 
 void __cdecl CL_SetFOVSensitivityScale(int localClientNum, float scale)
 {
+    // T5Jool: logged when it changes, for the look that slows down after Redemption's helicopter crash
+    static float s_last = 1.0f;
+    if (localClientNum == 0 && fabsf(scale - s_last) > 0.05f) {
+        Com_Printf(14, "[t5] look sensitivity scale %.2f (was %.2f)\n", scale, s_last);
+        s_last = scale;
+    }
     CL_GetLocalClientGlobals(localClientNum)->cgameFOVSensitivityScale = scale;
 }
 
@@ -927,6 +933,15 @@ void __cdecl CL_CapTurnRate(int localClientNum, float maxPitchSpeed, float maxYa
     clientActive_t *LocalClientGlobals; // eax
 
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
+    {
+        // T5Jool: logged when it changes (degrees a second; 0 = no cap)
+        static float s_pitch, s_yaw;
+        if (localClientNum == 0 && (fabsf(maxPitchSpeed - s_pitch) > 2.0f || fabsf(maxYawSpeed - s_yaw) > 2.0f)) {
+            Com_Printf(14, "[t5] turn rate cap: pitch %.0f yaw %.0f deg/s\n", maxPitchSpeed, maxYawSpeed);
+            s_pitch = maxPitchSpeed;
+            s_yaw = maxYawSpeed;
+        }
+    }
     LocalClientGlobals->cgameMaxPitchSpeed = maxPitchSpeed;
     LocalClientGlobals->cgameMaxYawSpeed = maxYawSpeed;
 }

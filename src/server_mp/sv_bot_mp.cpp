@@ -1,3 +1,4 @@
+#include <t5/t5_pluto.h>
 #include "sv_bot_mp.h"
 #include <server/server.h>
 #include <game/actor_navigation.h>
@@ -187,6 +188,7 @@ void __cdecl SV_BotSwitchWeapon(const client_t *bot, int weapIndex)
         __debugbreak();
     }
     botInfos[bot->gentity->s.number].weapon = weapIndex;
+    T5_Pluto_BotSelectWeapon(bot->gentity->s.number, weapIndex);   // T5Jool: SP bots have no bot AI to take it
 }
 
 void __cdecl SV_BotSetScriptGoal(const client_t *bot, const float *goal, float goalRadius)

@@ -311,6 +311,14 @@ struct NxVkFrame {
     unsigned chunkCur = 0;
     std::vector<VkDescriptorPool> texPools;
     unsigned texPoolCur = 0;
+    // Texture sets made this frame, by what they hold: a material drawn again (the other split-screen view, the
+    // depth prepass, a second light) takes the same set instead of a new one.
+    struct TexSetEntry {
+        VkDescriptorSet set;
+        unsigned mask;
+        std::vector<std::pair<VkImageView, VkSampler>> slots;
+    };
+    std::unordered_map<uint64_t, TexSetEntry> texSetCache;
     bool timed = false;        // its two timestamps were written
     std::vector<struct NxVkQuery *> queries;   // occlusion queries recorded in it, read before its slots reset
     // queries issued again before this frame finished: their old slots, read into their result all the same
@@ -890,7 +898,7 @@ static void nxVkInitStates(void)
 // Statistics (every 600 frames, and T5_VK_STATS=1 every 60)
 // ===========================================================================
 static struct {
-    unsigned draws, passes, pipelines, uploads, setAllocs, skipped, barriers, frames;
+    unsigned draws, passes, pipelines, uploads, setAllocs, setReuses, skipped, barriers, frames;
     double cpuMs, waitMs;
 } s_stat;
 static unsigned s_totalPipelines, s_presents;
@@ -3157,6 +3165,7 @@ static void nxVkBeginFrame(void)
     for (VkDescriptorPool p : f.texPools)
         vkResetDescriptorPool(s_dev, p, 0);
     f.texPoolCur = 0;
+    f.texSetCache.clear();
     f.uploadBegun = false;
     f.serial = s_serial;
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
@@ -3348,6 +3357,37 @@ static void nxVkBindTextures(NxVkTexture **use, unsigned mask)
     if (!mask)
         return;
     NxVkFrame &f = nxVkCur();
+    // FNV-1a over the mask and each used slot's view and sampler; a hit is compared in full
+    uint64_t key = 1469598103934665603ull ^ mask;
+    for (unsigned slot = 0; slot < NXVK_SAMPLERS + NXVK_VS_SAMPLERS; ++slot) {
+        if (!(mask & (1u << slot)))
+            continue;
+        key = (key ^ (uint64_t)(uintptr_t)info[slot].imageView) * 1099511628211ull;
+        key = (key ^ (uint64_t)(uintptr_t)info[slot].sampler) * 1099511628211ull;
+    }
+    {
+        auto it = f.texSetCache.find(key);
+        bool hit = it != f.texSetCache.end() && it->second.mask == mask;
+        if (hit) {
+            size_t k = 0;
+            for (unsigned slot = 0; hit && slot < NXVK_SAMPLERS + NXVK_VS_SAMPLERS; ++slot)
+                if (mask & (1u << slot)) {
+                    const auto &e = it->second.slots[k++];
+                    hit = e.first == info[slot].imageView && e.second == info[slot].sampler;
+                }
+        }
+        if (hit) {
+            for (unsigned slot = 0; slot < NXVK_SAMPLERS + NXVK_VS_SAMPLERS; ++slot)
+                if (mask & (1u << slot))
+                    s_texSetInfo[slot] = info[slot];
+            vkCmdBindDescriptorSets(nxVkCmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, s_pipeLayout, 1, 1, &it->second.set,
+                                    0, nullptr);
+            s_texSet = it->second.set;
+            s_texSetMask = mask;
+            ++s_stat.setReuses;
+            return;
+        }
+    }
     VkDescriptorSet set = VK_NULL_HANDLE;
     for (;;) {
         if (f.texPoolCur == f.texPools.size()) {
@@ -3385,6 +3425,15 @@ static void nxVkBindTextures(NxVkTexture **use, unsigned mask)
     vkCmdBindDescriptorSets(nxVkCmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, s_pipeLayout, 1, 1, &set, 0, nullptr);
     s_texSet = set;
     s_texSetMask = mask;
+    {
+        NxVkFrame::TexSetEntry e;
+        e.set = set;
+        e.mask = mask;
+        for (unsigned slot = 0; slot < NXVK_SAMPLERS + NXVK_VS_SAMPLERS; ++slot)
+            if (mask & (1u << slot))
+                e.slots.emplace_back(info[slot].imageView, info[slot].sampler);
+        f.texSetCache[key] = std::move(e);   // a colliding key keeps the newer set
+    }
     ++s_stat.setAllocs;
 }
 
@@ -4622,10 +4671,11 @@ static void nxVkReport(void)
     }
     if (s_stat.frames < every)
         return;
-    VKLOG("%u frames: %.1f draws, %.1f passes, %.1f texture sets, %.1f barriers, %.1f uploads a frame; %u pipelines "
+    VKLOG("%u frames: %.1f draws, %.1f passes, %.1f texture sets (%.1f reused), %.1f barriers, %.1f uploads a frame; %u pipelines "
           "new (%u in all); waited %.2f ms a frame; skipped %u draws; memory %llu MB buffers, %llu MB images\n",
           s_stat.frames, (double)s_stat.draws / s_stat.frames, (double)s_stat.passes / s_stat.frames,
-          (double)s_stat.setAllocs / s_stat.frames, (double)s_stat.barriers / s_stat.frames,
+          (double)s_stat.setAllocs / s_stat.frames, (double)s_stat.setReuses / s_stat.frames,
+          (double)s_stat.barriers / s_stat.frames,
           (double)s_stat.uploads / s_stat.frames, s_stat.pipelines, s_totalPipelines, s_stat.waitMs / s_stat.frames,
           s_stat.skipped, (unsigned long long)(s_bytesBuffers >> 20), (unsigned long long)(s_bytesImages >> 20));
     if (s_profFrames) {

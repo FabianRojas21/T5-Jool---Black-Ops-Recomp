@@ -1345,6 +1345,14 @@ void T5_Pluto_BotServerCommand(int clientNum, const char *text)
     }
 }
 
+// SwitchToWeapon on a test client goes to SV_BotSwitchWeapon (multiplayer bot AI) instead of a server command
+void T5_Pluto_BotSelectWeapon(int clientNum, int weapon)
+{
+    char cmd[32];
+    snprintf(cmd, sizeof(cmd), "a %d", weapon);
+    T5_Pluto_BotServerCommand(clientNum, cmd);
+}
+
 void T5_Pluto_BotConnect(int clientNum)
 {
     if (clientNum >= 0 && clientNum < 64) {

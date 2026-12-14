@@ -8696,7 +8696,7 @@ void __cdecl Scr_SightTracePassed()
     float vEnd[3];
     int iIgnoreEntNum = ENTITYNUM_NONE;
     int iClipMask = 0x280D803;
-    int hitNum;
+    int hitNum = 0;   // also the brush the last trace hit (a hint): it was read uninitialized
 
     Scr_GetVector(0u, vStart, SCRIPTINSTANCE_SERVER);
     Scr_GetVector(1u, vEnd, SCRIPTINSTANCE_SERVER);

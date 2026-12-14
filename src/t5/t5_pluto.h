@@ -29,6 +29,7 @@ void T5_Pluto_BotConnect(int clientNum);
 bool T5_Pluto_DebugSample(int kind);   // 0 sighttracepassed, 1 getaispeciesarray, 2 botangles
 void T5_Pluto_BotServerCommand(int clientNum, const char *text);
 void T5_Pluto_BotSelectWeapon(int clientNum, int weapon);
+void T5_Pluto_BotFired(int entNum);
 // SV_UpdateBots: the usercmd a bot plays this frame, as its script controls set it.
 struct usercmd_s;
 void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd);

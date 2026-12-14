@@ -19,6 +19,7 @@
 #include "t5_pluto.h"
 
 #include <bgame/bg_local.h>
+#include <bgame/bg_mantle.h>
 #include <bgame/bg_weapons_def.h>
 #include <clientscript/cscr_animtree.h>
 #include <clientscript/cscr_compiler.h>
@@ -1346,6 +1347,15 @@ void T5_Pluto_BotServerCommand(int clientNum, const char *text)
 }
 
 // SwitchToWeapon on a test client goes to SV_BotSwitchWeapon (multiplayer bot AI) instead of a server command
+// Per bot, since its last debug line: usercmds with fire held, and shots the game fired
+static unsigned s_botFireCmds[64], s_botShots[64], s_botMeleeCmds[64];
+
+void T5_Pluto_BotFired(int entNum)
+{
+    if (entNum >= 0 && entNum < 64)
+        ++s_botShots[entNum];
+}
+
 void T5_Pluto_BotSelectWeapon(int clientNum, int weapon)
 {
     char cmd[32];
@@ -1417,16 +1427,25 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     if (!(b.overrides & OV_AIM_FREEZE))
         for (int i = 0; i < 3; ++i)
             b.lastAngles[i] = client->ps.viewangles[i];
+    if (cmd->button_bits.array[0] & 1u)
+        ++s_botFireCmds[clientNum];
+    if (cmd->button_bits.array[0] & 4u)
+        ++s_botMeleeCmds[clientNum];
     // what the script makes the bot do: every 2 s for its first 2 minutes, to debug bot scripts
     static int s_nextLog[64], s_logs[64];
     if (s_logs[clientNum] < 60 && svs.time >= s_nextLog[clientNum]) {
         s_nextLog[clientNum] = svs.time + 2000;
         ++s_logs[clientNum];
-        Com_Printf(23, "[t5] bot %d: %s move %d %d buttons %08x %08x aim %.0f %.0f at %.0f %.0f %.0f health %d pm %d weapon %d state %d\n",
+        Com_Printf(23, "[t5] bot %d: %s move %d %d buttons %08x %08x aim %.0f %.0f at %.0f %.0f %.0f health %d pm %d weapon %d state %d"
+                   "; last 2 s: fire held %u cmds, melee %u, shots %u, clip %d, weapFlags %x pm_flags %x\n",
                    clientNum, b.custom ? "script" : (b.overrides ? "override" : "idle"), (int)cmd->forwardmove,
                    (int)cmd->rightmove, cmd->button_bits.array[0], cmd->button_bits.array[1], b.hasAngles ? b.angles[0] : 0.0f,
                    b.hasAngles ? b.angles[1] : 0.0f, client->ps.origin[0], client->ps.origin[1], client->ps.origin[2],
-                   ent->health, client->ps.pm_type, (int)client->ps.weapon, (int)client->ps.weaponstate);
+                   ent->health, client->ps.pm_type, (int)client->ps.weapon, (int)client->ps.weaponstate,
+                   s_botFireCmds[clientNum], s_botMeleeCmds[clientNum], s_botShots[clientNum],
+                   BG_GetAmmoInClip(&client->ps, client->ps.weapon), (unsigned)client->ps.weapFlags,
+                   (unsigned)client->ps.pm_flags);
+        s_botFireCmds[clientNum] = s_botMeleeCmds[clientNum] = s_botShots[clientNum] = 0;
     }
 }
 

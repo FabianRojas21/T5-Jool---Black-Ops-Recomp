@@ -1,4 +1,5 @@
 #include "g_weapon.h"
+#include <t5/t5_pluto.h>
 #ifdef KISAK_SP
 #include "actor_aim.h"
 #include <clientscript/cscr_stringlist.h>
@@ -1440,6 +1441,7 @@ void __cdecl FireWeapon(gentity_s *ent, int gametime, int shotCount)
     float aimSpreadScale; // [esp+7Ch] [ebp-4h]
     int savedregs; // [esp+80h] [ebp+0h] BYREF
 
+    T5_Pluto_BotFired(ent->s.number);   // T5Jool: counted for the bot debug lines
 #ifdef KISAK_SP
     if ( (ent->client->ps.eFlags & (0x300 | 0x4000)) == 0 || !ent->active )
 #else

@@ -442,6 +442,20 @@ void __cdecl CG_UpdateVehicleBindings(int localClientNum)
                     firePickupButton = info->firePickupButton;
                     swapPickupButton = info->swapPickupButton;
                     dropDeployableButton = info->dropDeployableButton;
+                    {
+                        // T5Jool: which controls a player vehicle gets (the Huey of Redemption did not answer)
+                        static int s_lastInfo = -1;
+                        const int idx = vehicle->nextState.vehicleState.vehicleInfoIndex;
+                        if (idx != s_lastInfo) {
+                            s_lastInfo = idx;
+                            int up[2] = { 0, 0 }, down[2] = { 0, 0 };
+                            const int nUp = moveUpButton > 0 ? CG_RemapVehicleButton(localClientNum, up, moveUpButton) : 0;
+                            const int nDown = moveDownButton > 0 ? CG_RemapVehicleButton(localClientNum, down, moveDownButton) : 0;
+                            Com_Printf(14, "[t5] vehicle '%s': gas %d boost %d attack %d up %d (%d keys: %d %d) down %d (%d keys: %d %d), gamepad %d\n",
+                                       info->name, gasButton, boostButton, attackButton, moveUpButton, nUp, up[0], up[1],
+                                       moveDownButton, nDown, down[0], down[1], (int)Dvar_GetBool("gpad_enabled"));
+                        }
+                    }
                     Cbuf_ExecuteBuffer(0, 0, (char*)"unbindall2");
                     if ( Dvar_GetBool("gpad_enabled") )
                     {

@@ -645,6 +645,21 @@ void __cdecl VEH_UpdateClientChopper(gentity_s *ent)
                 }
             }
         }
+        {
+            // T5Jool: what the driver's usercmd gives the helicopter, every 2 s for a minute and a half
+            static int s_nextLog, s_logs;
+            if (s_logs < 45 && level.time >= s_nextLog) {
+                s_nextLog = level.time + 2000;
+                ++s_logs;
+                Com_Printf(15, "[t5] heli: fwd %d right %d pitch %d yaw %d up %d down %d freelook %d pm_flags %x mode %d "
+                               "flags %x -> move %d %d %d %d\n",
+                           usercmd->forwardmove, usercmd->rightmove, usercmd->pitchmove, usercmd->yawmove,
+                           (int)usercmd->button_bits.testBit(0x24u), (int)usercmd->button_bits.testBit(0x25u),
+                           (int)usercmd->button_bits.testBit(0xBu), (unsigned)player->client->ps.pm_flags,
+                           vehHelicopterYawAltitudeControls->current.integer, (unsigned)veh->flags,
+                           move[0], move[1], move[2], move[3]);
+            }
+        }
         if ( (veh->flags & 0x200) != 0 )
         {
             //if ( bitarray<51>::testBit(&usercmd->button_bits, 0x24u) )

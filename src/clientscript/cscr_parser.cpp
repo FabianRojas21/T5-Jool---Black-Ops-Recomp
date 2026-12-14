@@ -987,6 +987,22 @@ void __cdecl Scr_AddSourceBufferInternal(
                 bool doEolFixup,
                 bool archive)
 {
+    // T5Jool: +set t5_scriptDump <part of a name> copies the matching script sources into the log
+    // ("[t5-src name] line"), to read what a level's script does
+    if (sourceBuf && len > 0 && extFilename) {
+        const dvar_s *dump = Dvar_FindVar("t5_scriptDump");
+        const char *want = dump ? Dvar_DisplayableValue(dump) : nullptr;
+        if (want && want[0] && strstr(extFilename, want)) {
+            Com_Printf(23, "[t5-src %s] --- %d bytes ---\n", extFilename, len);
+            const char *p = sourceBuf, *end = sourceBuf + len;
+            while (p < end) {
+                const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
+                const int n = (int)((nl ? nl : end) - p);
+                Com_Printf(23, "[t5-src %s] %.*s\n", extFilename, n, p);
+                p = nl ? nl + 1 : end;
+            }
+        }
+    }
 #ifdef KISAK_SP
     Scr_RecordCheckpointSource_SP(inst, extFilename, sourceBuf, len);
 #endif

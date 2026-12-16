@@ -1792,6 +1792,19 @@ int T5_ZmBot_Wanted()
     return n < 0 ? 0 : n;
 }
 
+// The first seconds of the map, while the game waits for its players (level.time does not start at 0)
+static bool ZmBotJoinWindow()
+{
+    return level.time - level.startTime < 10000;
+}
+
+// What getnumexpectedplayers adds for the bots: the wanted ones while they can still join, then the ones that
+// did (so a bot that could not join never leaves the game waiting on a black screen)
+int T5_ZmBot_Expected()
+{
+    return ZmBotJoinWindow() ? T5_ZmBot_Wanted() : T5_ZmBot_Count();
+}
+
 void T5_ZmBot_ServerFrame(int respawnFunc)
 {
     (void)respawnFunc;
@@ -1800,10 +1813,13 @@ void T5_ZmBot_ServerFrame(int respawnFunc)
     // fewer wanted: the last ones leave
     while (have > wanted && T5_ZmBot_Kick())
         --have;
-    // more wanted: only in the first seconds of the map, while the game waits for its players
-    if (have < wanted && level.time < 10000) {
+    // more wanted: only in the first seconds of the map
+    static int s_failLogs;
+    if (have < wanted && ZmBotJoinWindow()) {
         if (T5_ZmBot_Add() >= 0)
             ++have;
+        else if (s_failLogs++ < 10)
+            Com_Printf(15, "[t5] zombies bot: could not join (%d of %d, level time %d)\n", have, wanted, level.time - level.startTime);
     }
 }
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Performance
+- **Wide field of view: model detail back to 0.21 on Low.** Since 0.22 a wide FOV (up to 120) no longer lowered model detail as much, so phones drew many more polygons than in 0.21. The new `r_lodFovCap` setting controls it: the Low and Potato qualities, and Model detail Low or Lowest, now use the game's own behaviour (0.21 speed); the other qualities keep the sharper models. `+set r_lodFovCap 0` in Extra command line forces the 0.21 behaviour.
+- **Vulkan native: the command thread only on CPUs with six cores or more.** On four-core phones the extra thread of 0.23 competed with the engine's own threads. `T5_VK_CSTHREAD=1` turns it on anyway, `T5_VK_CSTHREAD=0` turns it off everywhere.
+- **Vulkan native and OpenGL ES: lighter blur and bloom shaders.** Their loops read constants through a chain of comparisons on every tap of every pixel since 0.22; now only where the shader's own constants can be reached.
+
 ## v0.23-alpha
 *December 2026*
 

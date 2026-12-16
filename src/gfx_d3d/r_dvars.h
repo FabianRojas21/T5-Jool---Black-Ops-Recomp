@@ -30,6 +30,7 @@ extern const dvar_s *r_fastSkin;
 extern const dvar_s *r_smc_enable;
 extern const dvar_s *r_pretess;
 extern const dvar_s *r_lodScaleRigid;
+extern const dvar_s *r_lodFovCap;
 extern const dvar_s *r_lodBiasRigid;
 extern const dvar_s *r_lodScaleSkinned;
 extern const dvar_s *r_lodBiasSkinned;

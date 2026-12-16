@@ -30,6 +30,8 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -113,6 +115,7 @@ struct Ctx {
     std::map<int, int> samplerDim;   // sampler reg -> D3DSTT: 2=2D, 3=CUBE, 4=VOLUME
     std::map<int, float[4]> defs;
     bool usedRel = false;                       // c[a0 + N]: read through nxCRel, which knows the defs
+    std::vector<std::pair<int,int>> aLRange;    // open LOOPs: lowest and highest aL (innermost last)
     std::map<int, int> idefs;                   // DEFI integer constant reg -> count (.x)
     std::map<int, std::pair<int,int>> idefLoop; // T5Jool: DEFI reg -> (start .y, step .z) for LOOP
     std::set<int> usedTemps;
@@ -155,6 +158,17 @@ std::string regName(Ctx &c, const Operand &o, bool isDest) {
                 if (o.relLoop) {
                     // T5Jool: c[aL + N] inside a loop -- the bloom streaks' and blurs' sixteen taps. This
                     // read a0 (never set in those shaders), so every tap read the same register.
+                    // aL's range is known: only when a def constant lies in it does the read go through
+                    // nxCRel's comparisons (full-screen blurs ran them on every tap of every pixel).
+                    bool defInRange = c.aLRange.empty();
+                    if (!defInRange)
+                        for (auto &d : c.defs)
+                            if (d.first >= c.aLRange.back().first + o.reg && d.first <= c.aLRange.back().second + o.reg)
+                                defInRange = true;
+                    if (!defInRange) {
+                        s << c.cArr() << "[clamp(aL + " << o.reg << ", 0, 255)]";
+                        return s.str();
+                    }
                     s << "nxCRel(aL + " << o.reg << ")";
                 } else {
                     c.usedA0 = true;
@@ -534,7 +548,8 @@ static char *nxTranslate(const DWORD *tok, NxShaderInfo *info, bool vk)
 
         // Structured control flow. (Dropping IF/ELSE/ENDIF would run both branches.)
         if (op == OP_ELSE)    { if (indent > 1) --indent; body << ind(indent) << "} else {\n"; ++indent; tok += len; continue; }
-        if (op == OP_ENDIF || op == OP_ENDREP || op == OP_ENDLOOP) { if (indent > 1) --indent; body << ind(indent) << "}\n"; tok += len; continue; }
+        if (op == OP_ENDIF || op == OP_ENDREP || op == OP_ENDLOOP) { if (op == OP_ENDLOOP && !c.aLRange.empty()) c.aLRange.pop_back();
+                                                                     if (indent > 1) --indent; body << ind(indent) << "}\n"; tok += len; continue; }
         if (op == OP_BREAKP)  { Operand a = decodeParam(tok[0]); c.usedPred = true;
                                 std::string p = "(p0" + swizStr(a.swizzle) + ").x";
                                 if (a.mod == 13) p = "1.0 - " + p;
@@ -554,8 +569,11 @@ static char *nxTranslate(const DWORD *tok, NxShaderInfo *info, bool vk)
             int id = loopId++;
             body << ind(indent) << "for (int aL" << id << " = 0; aL" << id << " < " << n << "; ++aL" << id << ") {\n";
             ++indent;
-            if (op == OP_LOOP)
+            if (op == OP_LOOP) {
                 body << ind(indent) << "int aL = " << start << " + aL" << id << " * " << step << ";\n";
+                const int last = start + (n - 1) * step;
+                c.aLRange.push_back(std::make_pair(std::min(start, last), std::max(start, last)));
+            }
             tok += len; continue;
         }
 

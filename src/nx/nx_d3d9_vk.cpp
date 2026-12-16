@@ -565,6 +565,14 @@ static void nxVkCsStart(void)
         VKLOG("command stream thread off (T5_VK_CSTHREAD=0)\n");
         return;
     }
+    // One more busy thread helps a CPU with cores to spare and costs one without: with fewer than six cores
+    // (four-core phones) the engine's own threads already fill them, and the 0.23 thread made frames slower.
+    // T5_VK_CSTHREAD=1 turns it on anyway.
+    const long cores = sysconf(_SC_NPROCESSORS_CONF);
+    if (!(e && e[0] == '1') && cores > 0 && cores < 6) {
+        VKLOG("command stream thread off: %ld CPU cores (T5_VK_CSTHREAD=1 turns it on)\n", cores);
+        return;
+    }
     void *ring = nullptr;
     if (posix_memalign(&ring, 64, NXVK_CS_BYTES) != 0 || !ring)
         return;

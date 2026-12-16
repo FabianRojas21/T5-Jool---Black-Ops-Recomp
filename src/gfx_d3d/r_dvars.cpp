@@ -32,6 +32,7 @@ const dvar_s *r_fastSkin;
 const dvar_s *r_smc_enable;
 const dvar_s *r_pretess;
 const dvar_s *r_lodScaleRigid;
+const dvar_s *r_lodFovCap;   // T5Jool: wide-FOV model detail cap (R_UpdateLodParms)
 const dvar_s *r_lodBiasRigid;
 const dvar_s *r_lodScaleSkinned;
 const dvar_s *r_lodBiasSkinned;
@@ -674,6 +675,11 @@ void __cdecl R_RegisterDvars()
                                             3.4028235e38,
                                             T5_LOD_SCALE_FLAGS,
                                             "Scale the level of detail distance for rigid models (larger reduces detail)");
+    // T5Jool: at a field of view wider than the game's 65 degrees the engine draws lower detail models, by the
+    // same factor as the view widens (nearly three times closer at 120). This caps that factor: 1.5 keeps more
+    // detail (0.22-0.23), 0 leaves it as the game had it (0.21 and before: fewer polygons, faster on weak GPUs).
+    r_lodFovCap = _Dvar_RegisterFloat("r_lodFovCap", 1.5f, 0.0f, 10.0f, 1u,
+                                      "Most the field of view may lower model detail (0 = no cap, as the game)");
     r_lodBiasRigid = _Dvar_RegisterFloat(
                                          "r_lodBiasRigid",
                                          0.0,

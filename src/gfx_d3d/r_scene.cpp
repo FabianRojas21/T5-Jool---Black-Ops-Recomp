@@ -3326,9 +3326,9 @@ void __cdecl R_UpdateLodParms(const refdef_s *refdef, GfxLodParms *lodParms)
     // T5Jool: 1 at the game's own 65 degree field of view. A wider one (the launcher goes to 120) cut model
     // detail by the same factor, nearly three times closer at 120, and models visibly dropped detail a few
     // steps away. At most 1.5: kept at 1 (0.22), wide fields of view drew too many polygons on phones.
-    // Zooming in (aiming) still raises the detail.
-    if ( invFovScale > 1.5f )
-        invFovScale = 1.5f;
+    // Zooming in (aiming) still raises the detail. r_lodFovCap 0: no cap, as the game (0.21).
+    if ( r_lodFovCap && r_lodFovCap->current.value > 0.0f && invFovScale > r_lodFovCap->current.value )
+        invFovScale = r_lodFovCap->current.value;
     value = r_lodScaleRigid->current.value;
     v5 = r_lodBiasRigid->current.value;
     if ( invFovScale < lodParms->ramp[0].appliedInvScale )

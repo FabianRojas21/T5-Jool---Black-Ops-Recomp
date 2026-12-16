@@ -532,6 +532,10 @@ final class T5Settings {
             set(a, "r_lodScaleRigid", MODEL_DETAIL_SCALE[modelDetail]);
             set(a, "r_lodScaleSkinned", MODEL_DETAIL_SCALE[modelDetail]);
         }
+        // 0.24: at a wide FOV the game lowers model detail; 0.22-0.23 capped that (more polygons). Low and Potato,
+        // or model detail Low / Lowest, leave it as the game had it (0.21 speed); the others keep the cap.
+        boolean lowDetail = quality == 0 || quality == 3 || modelDetail >= 4;
+        set(a, "r_lodFovCap", lowDetail ? "0" : "1.5");
         if (map != null && !map.isEmpty()) {
             a.add("+devmap");
             a.add(map);

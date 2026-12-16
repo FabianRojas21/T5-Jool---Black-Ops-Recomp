@@ -1,4 +1,5 @@
 #include <clientscript/cscr_stringlist.h>
+#include <server/sv_world.h>
 #include "g_helicopter1.h"
 #include <universal/com_math_anglevectors.h>
 #include <clientscript/cscr_vm.h>
@@ -643,6 +644,36 @@ void __cdecl VEH_UpdateClientChopper(gentity_s *ent)
                     viewangles[0] = client->ps.viewangles[0];
                     viewangles[1] = client->ps.viewangles[1];
                     viewangles[2] = client->ps.viewangles[2];
+                }
+            }
+        }
+        {
+            // T5Jool: Redemption's landing pad. After the enemy Hind is down the level moves the trigger
+            // huey_landing_pad_trigger onto the ship's deck, and the crash scene waits for the Huey to enter it.
+            // Its top is at 1380 while the Huey holds a locked altitude of about 1370-1410, so passing over the
+            // marker a little high did nothing and players could not "land". Once the trigger is on the deck,
+            // raise its top by 600 so that flying over the marker is enough.
+            static int s_padCheck, s_padRaised = -1;
+            if (level.time + 4000 < s_padCheck) {   // a checkpoint or a new map took the time back
+                s_padCheck = 0;
+                s_padRaised = -1;
+            }
+            if (level.time >= s_padCheck) {
+                s_padCheck = level.time + 500;
+                for (int i = 0; i < level.num_entities; ++i) {
+                    gentity_s *t = &level.gentities[i];
+                    if (!t->r.inuse || !t->targetname)
+                        continue;
+                    const char *tn = SL_ConvertToString(t->targetname, SCRIPTINSTANCE_SERVER);
+                    if (!tn || strcmp(tn, "huey_landing_pad_trigger"))
+                        continue;
+                    if (t->r.linked && t->r.absmin[2] > -5000.0f && s_padRaised != i) {   // on the deck
+                        t->r.maxs[2] += 600.0f;
+                        SV_LinkEntity(t);
+                        s_padRaised = i;
+                        Com_Printf(15, "[t5] landing pad raised: top now %.0f\n", t->r.absmax[2]);
+                    }
+                    break;
                 }
             }
         }

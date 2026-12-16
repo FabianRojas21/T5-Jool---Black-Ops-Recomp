@@ -6,6 +6,7 @@
 - **All of Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
 
 ### Fixes
+- Redemption: the Huey lands when it flies over the landing marker. The landing pad trigger ended just below the helicopter's locked altitude, so passing a little high did nothing; it is now 600 units taller once the enemy Hind is down.
 - Android, native Vulkan: coming back to the game from the recent apps no longer leaves a black screen. Android gives the app a new window when it returns; the Vulkan surface and swap chain are now made again for it.
 - OpenGL: new shaders met in game are compiled on a thread of their own, with a context sharing the GL thread's objects, instead of stalling the frame 20-40 ms each (the stutter at the start of a round). Draws wait for them, as on Vulkan. `T5_GL_ASYNC=0` turns it off.
 - Native Vulkan: Vulkan commands are recorded on a thread of their own, as DXVK does, so the game's render thread goes on while the driver encodes them (`T5_VK_CSTHREAD=0` turns it off).

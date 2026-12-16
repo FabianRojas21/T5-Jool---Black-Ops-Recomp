@@ -18,6 +18,8 @@ def t5VersionCode = ((versionHeader =~ /T5JOOL_VERSION_CODE\s+(\d+)/)[0][1]) as 
 def releaseStore = file(System.getenv('T5_KEYSTORE') ?: (System.getProperty('user.home') + '/.t5jool/t5jool-release.jks'))
 def releasePass = System.getenv('T5_KEYSTORE_PASSWORD')
 def useReleaseKey = releaseStore.exists() && releasePass
+// Gradle 9: layout.buildDirectory in place of buildDir
+def t5AssetsDir = layout.buildDirectory.dir('t5assets').get().asFile
 
 android {
     // T5Jool: il controllo lint delle release a volte fallisce da solo (scarica e analizza librerie) e fermava la
@@ -38,7 +40,8 @@ android {
             }
         }
     }
-    compileSdk 34
+    // 0.24: Android 17 (API 37). Needs AGP 9.1.1 or later (9.3.1 here) and Gradle 9.5.
+    compileSdk 37
     ndkVersion '27.2.12479018'
 
     buildFeatures {
@@ -51,7 +54,7 @@ android {
         buildConfigField "String", "CPU_VARIANT", System.getenv('T5_ARMV80') ? '"generic"' : '"v8.2"'
         applicationId 'com.joolace.t5jool'
         minSdk 29
-        targetSdk 34
+        targetSdk 37
         versionCode t5VersionCode
         versionName t5VersionName
         ndk {
@@ -74,13 +77,13 @@ android {
     sourceSets {
         main {
             // classi Java di SDL2 (org.libsdl.app), dalla stessa versione della libreria nativa
-            java.srcDirs += ["${depsDir}/src/SDL2/android-project/app/src/main/java"]
+            java.srcDir("${depsDir}/src/SDL2/android-project/app/src/main/java")
             // librerie gia' compilate: libSDL2.so, libdxvk_d3d9.so, libavcodec.so, libavutil.so
             // T5Jool 0.9: every native library (game SP/MP, SDL2, DXVK, FFmpeg, lsfg-vk, zone converter, adrenotools hooks),
             // built by tools/t5/build_android.sh (no externalNativeBuild: two engine builds, SP and MP)
-            jniLibs.srcDirs += ["${repoRoot}/build-android/jnilibs"]
+            jniLibs.srcDir("${repoRoot}/build-android/jnilibs")
             // mod e dati del port, copiati nella cartella del gioco al primo avvio
-            assets.srcDirs += ["${buildDir}/t5assets"]
+            assets.srcDir(t5AssetsDir)
         }
     }
 
@@ -92,7 +95,7 @@ android {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             // il lanciatore carica libmain.so da file (android_dlopen_ext): le librerie vanno estratte
             useLegacyPackaging true
@@ -117,9 +120,9 @@ tasks.register('copyT5Assets', Copy) {
         into 'media'
     }
     from("${repoRoot}/data/t5jool/maps") { into 'media/maps' }
-    into "${buildDir}/t5assets"
+    into t5AssetsDir
 }
-preBuild.dependsOn copyT5Assets
+tasks.named('preBuild') { dependsOn copyT5Assets }
 
 // 0.18: the mod installer opens 7-Zip archives (and 7-Zip self-extracting .exe installers)
 dependencies {

@@ -145,6 +145,7 @@ public class LauncherActivity extends Activity {
         super.onCreate(savedInstanceState);
         mSettings = T5Settings.load(this);
         getWindow().getDecorView().setBackgroundColor(BG);
+        registerBack();
         mRelaunchCmd = getIntent().getStringExtra(EXTRA_RELAUNCH);
         // animazione di avvio: solo all'apertura dell'app (non al ritorno dal gioco o al riavvio per una nuova mappa)
         if (savedInstanceState == null && mRelaunchCmd == null) {
@@ -234,12 +235,48 @@ public class LauncherActivity extends Activity {
         if (resumeBackgroundGame())
             return;
         checkPreviousCrash();
+        if (hasStorage())   // after the storage access, not two requests at once
+            askLocalNetwork();
         if (mInMapping)
             showMapping();
         else if (mInSettings)
             showSettings();
         else
             showHome();
+    }
+
+    /** 0.24 (target 37): from Android 16 Back reaches an app targeting 36 or later only through a callback
+     *  (no onBackPressed, no Back key). It runs the same steps; on the home page the launcher goes to the
+     *  background, as Back did. */
+    private void registerBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33)
+            return;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+    }
+
+    private void handleBack() {
+        if (mTouchLayout == null && !mInMapping && !mInSettings)
+            moveTaskToBack(true);
+        else
+            onBackPressed();
+    }
+
+    /** 0.24 (target 37): Android 17 blocks the local network (LAN games on the same Wi-Fi) until the user
+     *  allows it; internet games are not affected. Asked once, at the first start. */
+    private void askLocalNetwork() {
+        if (android.os.Build.VERSION.SDK_INT < 37)
+            return;
+        final String perm = "android.permission.ACCESS_LOCAL_NETWORK";
+        android.content.SharedPreferences p = getSharedPreferences("t5jool_perms", MODE_PRIVATE);
+        if (checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED || p.getBoolean("lan_asked", false))
+            return;
+        p.edit().putBoolean("lan_asked", true).apply();
+        try {
+            requestPermissions(new String[] { perm }, 7);
+        } catch (Exception e) {
+            android.util.Log.w("T5Jool", "local network permission: " + e);
+        }
     }
 
     @Override

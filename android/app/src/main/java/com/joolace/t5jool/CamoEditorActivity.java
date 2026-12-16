@@ -78,6 +78,9 @@ public class CamoEditorActivity extends Activity {
         super.onCreate(b);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
+        // 0.24 (target 37): Android draws apps under the status and navigation bars (edge to edge, no opt-out
+        // from target 36); the editor keeps its content clear of them
+        scroll.setFitsSystemWindows(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(20), dp(20), dp(28));

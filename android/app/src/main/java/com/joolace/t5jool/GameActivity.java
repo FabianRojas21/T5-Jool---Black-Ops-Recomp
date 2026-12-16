@@ -89,6 +89,7 @@ public class GameActivity extends SDLActivity {
         String map = getIntent().getStringExtra("map");
         mLoading = LoadingView.show(this, cmd != null ? cmd : map != null ? "map " + map : null, cmd != null);
         getWindow().getDecorView().postDelayed(this::gameReady, 90000); // al massimo 90 s, qualunque cosa succeda
+        registerBack();
     }
 
     /** Chiamato dal gioco (bo1_android_game_ready) quando ha mostrato i primi frame: via la schermata di caricamento. */
@@ -150,6 +151,25 @@ public class GameActivity extends SDLActivity {
      *  to the game as Escape. Leaving is Quit in the game's menu, or Home. */
     @Override
     public void onBackPressed() {
+    }
+
+    /** 0.24 (target 37): from Android 16 an app targeting 36 or later gets no Back key event and no
+     *  onBackPressed; the gesture goes to a callback. It gives the game the same Back key as before. */
+    private Object mBackCallback;
+
+    private void registerBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || mBackCallback != null)
+            return;
+        android.window.OnBackInvokedCallback cb = () -> {
+            try {
+                org.libsdl.app.SDLActivity.onNativeKeyDown(android.view.KeyEvent.KEYCODE_BACK);
+                org.libsdl.app.SDLActivity.onNativeKeyUp(android.view.KeyEvent.KEYCODE_BACK);
+            } catch (Throwable t) {
+                Log.w(TAG, "back: " + t);
+            }
+        };
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+        mBackCallback = cb;
     }
 
     /** 0.20: Home or another app. The game keeps running behind (paused by SDL); the app icon opens the

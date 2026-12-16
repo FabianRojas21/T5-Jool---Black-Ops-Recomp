@@ -340,6 +340,15 @@ void __cdecl CL_SetFOVSensitivityScale(int localClientNum, float scale)
         Com_Printf(14, "[t5] look sensitivity scale %.2f (was %.2f)\n", scale, s_last);
         s_last = scale;
     }
+    {
+        // and the field of view the scripts set (Redemption sets 75 in the Huey, 40 zoomed, then its saved value)
+        static float s_fov = -1.0f;
+        const dvar_s *fov = localClientNum == 0 ? Dvar_FindVar("cg_fov") : nullptr;
+        if (fov && fabsf(fov->current.value - s_fov) > 0.5f) {
+            Com_Printf(14, "[t5] cg_fov %.1f (was %.1f)\n", fov->current.value, s_fov);
+            s_fov = fov->current.value;
+        }
+    }
     CL_GetLocalClientGlobals(localClientNum)->cgameFOVSensitivityScale = scale;
 }
 

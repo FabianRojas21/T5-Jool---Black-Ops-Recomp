@@ -1,3 +1,4 @@
+#include <clientscript/cscr_stringlist.h>
 #include "g_helicopter1.h"
 #include <universal/com_math_anglevectors.h>
 #include <clientscript/cscr_vm.h>
@@ -648,9 +649,31 @@ void __cdecl VEH_UpdateClientChopper(gentity_s *ent)
         {
             // T5Jool: what the driver's usercmd gives the helicopter, every 2 s for a minute and a half
             static int s_nextLog, s_logs;
-            if (s_logs < 45 && level.time >= s_nextLog) {
+            if (level.time + 4000 < s_nextLog) {   // a checkpoint or a new map took the time back
+                s_nextLog = 0;
+                s_logs = 0;
+            }
+            if (s_logs < 150 && level.time >= s_nextLog) {
                 s_nextLog = level.time + 2000;
                 ++s_logs;
+                // Redemption: the landing pad trigger the crash scene waits for, after the enemy Hind is down
+                for (int i = 0; i < level.num_entities; ++i) {
+                    gentity_s *t = &level.gentities[i];
+                    if (!t->r.inuse || !t->targetname)
+                        continue;
+                    const char *tn = SL_ConvertToString(t->targetname, SCRIPTINSTANCE_SERVER);
+                    if (!tn || strcmp(tn, "huey_landing_pad_trigger"))
+                        continue;
+                    const float *o = player->r.currentOrigin;
+                    const bool inside = o[0] >= t->r.absmin[0] && o[0] <= t->r.absmax[0] && o[1] >= t->r.absmin[1]
+                                     && o[1] <= t->r.absmax[1] && o[2] >= t->r.absmin[2] && o[2] <= t->r.absmax[2];
+                    Com_Printf(15, "[t5] landing pad: ent %d linked %d contents %x box (%.0f %.0f %.0f)-(%.0f %.0f %.0f), "
+                                   "player at (%.0f %.0f %.0f) inside %d\n",
+                               i, (int)t->r.linked, (unsigned)t->r.contents, t->r.absmin[0], t->r.absmin[1],
+                               t->r.absmin[2], t->r.absmax[0], t->r.absmax[1], t->r.absmax[2], o[0], o[1], o[2],
+                               (int)inside);
+                    break;
+                }
                 Com_Printf(15, "[t5] heli: fwd %d right %d pitch %d yaw %d up %d down %d freelook %d pm_flags %x mode %d "
                                "flags %x -> move %d %d %d %d\n",
                            usercmd->forwardmove, usercmd->rightmove, usercmd->pitchmove, usercmd->yawmove,

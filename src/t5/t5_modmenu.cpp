@@ -8,6 +8,7 @@
 // Everything runs on the main thread, between frames, straight on the server's entities.
 #include "t5_modmenu.h"
 #include "t5_camo.h"
+#include "t5_pluto.h"
 
 #include <bgame/bg_local.h>
 #include <bgame/bg_weapons.h>
@@ -87,7 +88,7 @@ enum Id
     REFILL, PAP, GOLD, GO_GIVE, TAKE, GIVE_PREV, GIVE_NEXT,
     KILL_ALL, FREEZE_AI, NO_SPAWN, TIMESCALE, GRAVITY,
     THIRD, SAVE_POS, LOAD_POS, CAPTURE,
-    GO_ZOMBIES, ZM_PERK, ZM_ALL_PERKS, ZM_ROUND, ZM_POWERUP,
+    GO_ZOMBIES, ZM_PERK, ZM_ALL_PERKS, ZM_ROUND, ZM_POWERUP, ZM_BOT_ADD, ZM_BOT_KICK,
     GIVE_WEAPON = 1000,
 };
 
@@ -214,9 +215,9 @@ const Named kPowerups[] = {
 };
 const int kPowerupCount = sizeof(kPowerups) / sizeof(kPowerups[0]);
 int s_perk, s_powerup, s_roundTarget = 1;
-int s_givePerkFunc, s_powerupDropFunc;
+int s_givePerkFunc, s_powerupDropFunc, s_respawnFunc;
 
-enum JobKind { JOB_PERK, JOB_ROUND, JOB_POWERUP };
+enum JobKind { JOB_PERK, JOB_ROUND, JOB_POWERUP, JOB_BOT_ADD, JOB_BOT_KICK };
 struct Job { JobKind kind; int arg; };
 std::vector<Job> s_jobs;
 std::mutex s_jobsLock;        // the menu runs on the input thread, the jobs on the server thread
@@ -340,6 +341,8 @@ void Build(gentity_s *ent)
         add("Go to round  (Left / Right to pick)", std::to_string(s_roundTarget) + "  (now " + std::to_string(LevelInt("round_number", 0)) + ")", ZM_ROUND);
         add("Drop power-up  (Left / Right to pick)", kPowerups[s_powerup].label, ZM_POWERUP);
         add("Pack-a-Punch this weapon", "", PAP);
+        add("Add bot (plays with you)", std::to_string(T5_ZmBot_Count()) + " in game", ZM_BOT_ADD);
+        add("Remove bot", "", ZM_BOT_KICK);
         add("Back", "", BACK);
         break;
 #endif
@@ -436,6 +439,12 @@ void Activate(gentity_s *ent, int id, int dir)
     case ZM_POWERUP:
         if (change) { s_powerup = (s_powerup + (dir < 0 ? kPowerupCount - 1 : 1)) % kPowerupCount; return; }
         Queue(JOB_POWERUP, s_powerup);
+        return;
+    case ZM_BOT_ADD:
+        if (!change) Queue(JOB_BOT_ADD, 0);
+        return;
+    case ZM_BOT_KICK:
+        if (!change) Queue(JOB_BOT_KICK, 0);
         return;
 #endif
     case CLOSE: s_open = false; return;
@@ -864,7 +873,7 @@ void T5_ModMenu_Draw(int localClientNum, float W, float H, bool touchButton)
 // freed when loading ends). Zombies maps only; a custom map without these scripts leaves them at 0.
 void T5_ModMenu_ScriptsLoaded()
 {
-    s_givePerkFunc = s_powerupDropFunc = 0;
+    s_givePerkFunc = s_powerupDropFunc = s_respawnFunc = 0;
     {
         std::lock_guard<std::mutex> lock(s_jobsLock);
         s_jobsIn.clear();
@@ -873,13 +882,17 @@ void T5_ModMenu_ScriptsLoaded()
         return;
     s_givePerkFunc = Scr_GetFunctionHandle(SCRIPTINSTANCE_SERVER, "maps/_zombiemode_perks", "give_perk");
     s_powerupDropFunc = Scr_GetFunctionHandle(SCRIPTINSTANCE_SERVER, "maps/_zombiemode_powerups", "specific_powerup_drop");
-    Com_Printf(0, "T5Jool Jool Menu: zombies scripts give_perk %s, specific_powerup_drop %s\n",
-        s_givePerkFunc ? "found" : "missing", s_powerupDropFunc ? "found" : "missing");
+    // brings back a player who waits as a spectator (the bots join during a round)
+    s_respawnFunc = Scr_GetFunctionHandle(SCRIPTINSTANCE_SERVER, "maps/_zombiemode", "spectator_respawn");
+    Com_Printf(0, "T5Jool Jool Menu: zombies scripts give_perk %s, specific_powerup_drop %s, spectator_respawn %s\n",
+        s_givePerkFunc ? "found" : "missing", s_powerupDropFunc ? "found" : "missing", s_respawnFunc ? "found" : "missing");
 }
 
 // Server frame (G_RunFrame): run what the menu asked for.
 void T5_ModMenu_ServerFrame()
 {
+    if (Com_IsZombieMap(Dvar_GetString("mapname")))
+        T5_ZmBot_ServerFrame(s_respawnFunc);
     {
         std::lock_guard<std::mutex> lock(s_jobsLock);
         if (s_jobsIn.empty())
@@ -913,6 +926,18 @@ void T5_ModMenu_ServerFrame()
             Notice(std::string("Power-up: ") + kPowerups[job.arg].label);
             break;
         }
+        case JOB_BOT_ADD:
+        {
+            const int n = T5_ZmBot_Add();
+            if (n < 0)
+                Notice("No free player slot for a bot (four players at most)");
+            else
+                Notice(s_respawnFunc ? "Bot added" : "Bot added: it joins at the next round");
+            break;
+        }
+        case JOB_BOT_KICK:
+            Notice(T5_ZmBot_Kick() ? "Bot removed" : "No bot to remove");
+            break;
         case JOB_ROUND:
         {
             // The round loop raises round_number when a round ends (no zombies alive, none left to spawn):

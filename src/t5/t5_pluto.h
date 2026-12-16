@@ -33,6 +33,11 @@ void T5_Pluto_BotFired(int entNum);
 // SV_UpdateBots: the usercmd a bot plays this frame, as its script controls set it.
 struct usercmd_s;
 void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd);
+// T5Jool's own Zombies bot (Jool Menu): added, removed, counted; the server frame spawns the ones waiting
+int T5_ZmBot_Add();
+bool T5_ZmBot_Kick();
+int T5_ZmBot_Count();
+void T5_ZmBot_ServerFrame(int respawnFunc);
 
 // T5_Pluto_LoadScripts: what the previous scripts set up (replacements, watches, files...) goes.
 void T5_Pluto_ApiReset();

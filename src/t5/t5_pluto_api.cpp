@@ -21,6 +21,13 @@
 #include <bgame/bg_local.h>
 #include <bgame/bg_mantle.h>
 #include <bgame/bg_weapons_def.h>
+#include <bgame/bg_weapons_ammo.h>
+#include <bgame/bg_misc.h>
+#include <client_mp/g_client_mp.h>
+#include <client_mp/sv_client_mp.h>
+#include <qcommon/cm_trace.h>
+#include <server/sv_world.h>
+#include <universal/com_math.h>
 #include <clientscript/cscr_animtree.h>
 #include <clientscript/cscr_compiler.h>
 #include <clientscript/cscr_parser.h>
@@ -86,6 +93,29 @@ struct BotState {
     float lastAngles[3];
 };
 BotState s_bots[64];
+
+// T5Jool's own Zombies bot (Jool Menu > Zombies > Add bot): the engine plays it, no script needed.
+struct NativeBot {
+    bool on = false;
+    std::vector<int> path;       // path nodes to the goal
+    size_t step = 0;
+    float pathGoal[3] = {};
+    int repathAt = 0;
+    int target = -1;             // the zombie it shoots at
+    int nextScan = 0;
+    int lastSeen = 0;            // last time it had a target
+    float aim[2] = {};           // pitch, yaw: turned toward the target a little each frame
+    bool aimInit = false;
+    float checkPos[3] = {};      // stuck check
+    int checkAt = 0;
+    int unstickUntil = 0, strafe = 1;
+    int lastTime = 0;
+    unsigned frame = 0;
+    int meleeAt = 0, reloadAt = 0;
+    const char *doing = "idle";
+    float targetDist = 0.0f, aimErr = 0.0f;
+};
+NativeBot s_native[64];
 
 int Clamp8(int v) { return v < -128 ? -128 : v > 127 ? 127 : v; }
 
@@ -1367,8 +1397,401 @@ void T5_Pluto_BotConnect(int clientNum)
 {
     if (clientNum >= 0 && clientNum < 64) {
         s_bots[clientNum] = BotState();
+        s_native[clientNum] = NativeBot();
         BotSelInit();
         s_botWeapon[clientNum] = s_botOffhand[clientNum] = -1;
+    }
+}
+
+// ------------------------------------------------------------------------------------- T5Jool Zombies bot
+// The bot the Jool Menu adds (Zombies > Add bot): the engine plays it each server frame, no script needed.
+// It follows the host along the map's path nodes, shoots the nearest zombie it can see, reloads, knifes
+// zombies that reach it, switches to a weapon with ammo, and revives players who are down.
+namespace {
+const unsigned kBtnFire = 1u << 0, kBtnMelee = 1u << 2, kBtnUse = 1u << 3, kBtnReload = 1u << 4, kBtnJump = 1u << 10;
+
+float Dist2D(const float *a, const float *b)
+{
+    const float dx = a[0] - b[0], dy = a[1] - b[1];
+    return std::sqrt(dx * dx + dy * dy);
+}
+float Dist3D(const float *a, const float *b)
+{
+    const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Nothing solid between the two points (characters don't block it)
+bool ClearLine(const float *from, const float *to, int self, int other)
+{
+    col_context_t ctx(0x801803);
+    ctx.passEntityNum0 = self;
+    ctx.passEntityNum1 = other;
+    int hit = 0;
+    SV_SightTracePoint(&hit, from, to, &ctx);
+    return hit == 0;
+}
+
+void BotEye(const gclient_s *client, float *eye)
+{
+    eye[0] = client->ps.origin[0];
+    eye[1] = client->ps.origin[1];
+    eye[2] = client->ps.origin[2] + (client->ps.viewHeightCurrent > 8.0f ? client->ps.viewHeightCurrent : 60.0f);
+}
+
+// Chest of a zombie (crawlers are low, so from its own box)
+void ZombieAimPoint(const gentity_s *z, float *p)
+{
+    p[0] = z->r.currentOrigin[0];
+    p[1] = z->r.currentOrigin[1];
+    p[2] = z->r.currentOrigin[2] + (z->r.maxs[2] > 8.0f ? z->r.maxs[2] * 0.72f : 40.0f);
+}
+
+bool IsZombie(const gentity_s *e)
+{
+    return e->r.inuse && e->s.eType == ET_ACTOR && e->health > 0;
+}
+
+bool IsPlayingPlayer(int n)
+{
+    if (n < 0 || n >= com_maxclients->current.integer || svs.clients[n].header.state != CS_ACTIVE)
+        return false;
+    const gentity_s *e = &g_entities[n];
+    return e->r.inuse && e->client && e->client->sess.sessionState == SESS_STATE_PLAYING && e->health > 0;
+}
+
+bool HasWeapon(const playerState_s *ps, int w)
+{
+    return w > 0 && w < (int)BG_GetNumWeapons() && BG_PlayerHasWeapon(ps, (unsigned)w);
+}
+
+// The weapon to hold: the one the game selected for it, else the one in its hands; one with no ammo left
+// gives way to another primary that has some.
+int BotWeapon(int clientNum, const playerState_s *ps, int selected)
+{
+    int w = HasWeapon(ps, selected) ? selected : (HasWeapon(ps, ps->weapon) ? (int)ps->weapon : 0);
+    if (w && BG_WeaponAmmo(ps, (unsigned)w) > 0)
+        return w;
+    const int n = (int)BG_GetNumWeapons();
+    for (int i = 1; i < n; ++i) {
+        if (i == w || !BG_PlayerHasWeapon(ps, (unsigned)i))
+            continue;
+        const WeaponDef *d = BG_GetWeaponDef((unsigned)i);
+        if (d && d->inventoryType == WEAPINVENTORY_PRIMARY && BG_WeaponAmmo(ps, (unsigned)i) > 0)
+            return i;
+    }
+    (void)clientNum;
+    return w;
+}
+
+// The nearest zombie in sight, within 2000 units: up to eight nearest are traced, every 150 ms
+int FindTarget(int self, const float *eye)
+{
+    std::vector<std::pair<float, int>> near;
+    for (int i = 0; i < level.num_entities; ++i) {
+        const gentity_s *e = &g_entities[i];
+        if (!IsZombie(e))
+            continue;
+        const float d = Dist3D(eye, e->r.currentOrigin);
+        if (d < 2000.0f)
+            near.push_back(std::make_pair(d, i));
+    }
+    std::sort(near.begin(), near.end());
+    for (size_t k = 0; k < near.size() && k < 8; ++k) {
+        float p[3];
+        ZombieAimPoint(&g_entities[near[k].second], p);
+        if (ClearLine(eye, p, self, near[k].second))
+            return near[k].second;
+    }
+    return -1;
+}
+
+// Moves the aim toward the wanted angles: fast when far off, slowing near the target, as a player's thumb
+void TurnToward(NativeBot &nb, float pitch, float yaw, int dt)
+{
+    const float maxStep = 540.0f * (float)dt / 1000.0f;   // degrees a second
+    const float want[2] = { pitch, yaw };
+    for (int i = 0; i < 2; ++i) {
+        float d = AngleNormalize180(want[i] - nb.aim[i]);
+        float step = d * 0.45f;
+        if (step > maxStep) step = maxStep;
+        if (step < -maxStep) step = -maxStep;
+        if (std::fabs(d) < 1.5f) step = d;
+        nb.aim[i] = AngleNormalize180(nb.aim[i] + step);
+    }
+}
+
+// Where to go next on the way to goal: the next path node, or the goal itself when the way is clear
+bool NextWaypoint(NativeBot &nb, int self, const float *origin, const float *eye, const float *goal, float *wp)
+{
+    float goalEye[3] = { goal[0], goal[1], goal[2] + 48.0f };
+    if (std::fabs(goal[2] - origin[2]) < 40.0f && Dist2D(origin, goal) < 700.0f && ClearLine(eye, goalEye, self, ENTITYNUM_NONE)) {
+        nb.path.clear();
+        wp[0] = goal[0]; wp[1] = goal[1]; wp[2] = goal[2];
+        return true;
+    }
+    if (nb.path.empty() || svs.time >= nb.repathAt || Dist3D(goal, nb.pathGoal) > 160.0f) {
+        nb.repathAt = svs.time + 2000;
+        nb.pathGoal[0] = goal[0]; nb.pathGoal[1] = goal[1]; nb.pathGoal[2] = goal[2];
+        nb.path.clear();
+        nb.step = 0;
+        const int from = NearestNode(origin, 384.0f), to = NearestNode(goal, 384.0f);
+        if (from >= 0 && to >= 0)
+            nb.path = FindPath(from, to, TEAM_FREE);
+        // start at the node nearest on the way, not one behind
+        if (nb.path.size() > 1) {
+            const float *n1 = Nodes()[nb.path[1]].constant.vOrigin;
+            const float *n0 = Nodes()[nb.path[0]].constant.vOrigin;
+            if (Dist2D(origin, n1) < Dist2D(n0, n1))
+                nb.step = 1;
+        }
+    }
+    while (nb.step < nb.path.size()) {
+        const float *n = Nodes()[nb.path[nb.step]].constant.vOrigin;
+        if (Dist2D(origin, n) < 36.0f && std::fabs(n[2] - origin[2]) < 72.0f) {
+            ++nb.step;
+            continue;
+        }
+        wp[0] = n[0]; wp[1] = n[1]; wp[2] = n[2];
+        return true;
+    }
+    if (!nb.path.empty()) {   // past the last node: the goal
+        wp[0] = goal[0]; wp[1] = goal[1]; wp[2] = goal[2];
+        return true;
+    }
+    return false;
+}
+
+void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
+{
+    NativeBot &nb = s_native[clientNum];
+    playerState_s *ps = &client->ps;
+    const int now = svs.time;
+    int dt = nb.lastTime ? now - nb.lastTime : 50;
+    if (dt < 1) dt = 1;
+    if (dt > 200) dt = 200;
+    nb.lastTime = now;
+    ++nb.frame;
+
+    cmd->forwardmove = cmd->rightmove = 0;
+    cmd->button_bits.array[0] = cmd->button_bits.array[1] = 0;
+    if (!nb.aimInit) {
+        nb.aim[0] = ps->viewangles[0];
+        nb.aim[1] = ps->viewangles[1];
+        nb.aimInit = true;
+    }
+    if (client->sess.sessionState != SESS_STATE_PLAYING || g_entities[clientNum].health <= 0) {
+        nb.doing = "waiting to spawn";
+        nb.path.clear();
+        nb.target = -1;
+        return;
+    }
+
+    float eye[3];
+    BotEye(client, eye);
+    const bool down = client->lastStand != 0;
+
+    // --- weapon
+    const int weapon = BotWeapon(clientNum, ps, s_botWeapon[clientNum]);
+    if (weapon > 0) {
+        cmd->weapon = (unsigned short)weapon;
+        s_botWeapon[clientNum] = weapon;
+    }
+
+    // --- target
+    if (now >= nb.nextScan) {
+        nb.nextScan = now + 150;
+        nb.target = FindTarget(clientNum, eye);
+    } else if (nb.target >= 0 && !IsZombie(&g_entities[nb.target])) {
+        nb.target = FindTarget(clientNum, eye);
+    }
+    float aimPoint[3] = {};
+    nb.targetDist = 0.0f;
+    if (nb.target >= 0) {
+        nb.lastSeen = now;
+        ZombieAimPoint(&g_entities[nb.target], aimPoint);
+        nb.targetDist = Dist3D(eye, aimPoint);
+    }
+
+    // --- where to go
+    float goal[3];
+    bool haveGoal = false, reviving = false;
+    nb.doing = nb.target >= 0 ? "fighting" : "idle";
+    bool zombieClose = false;
+    for (int i = 0; i < level.num_entities && !zombieClose; ++i)
+        if (IsZombie(&g_entities[i]) && Dist3D(ps->origin, g_entities[i].r.currentOrigin) < 200.0f)
+            zombieClose = true;
+    if (!down) {
+        // a player who is down, when no zombie is on top of the bot
+        float best = 1800.0f;
+        for (int i = 0; i < com_maxclients->current.integer; ++i) {
+            if (i == clientNum || !IsPlayingPlayer(i) || !g_entities[i].client->lastStand)
+                continue;
+            const float d = Dist3D(ps->origin, g_entities[i].client->ps.origin);
+            if (d < best && !(zombieClose && d > 80.0f)) {
+                best = d;
+                goal[0] = g_entities[i].client->ps.origin[0];
+                goal[1] = g_entities[i].client->ps.origin[1];
+                goal[2] = g_entities[i].client->ps.origin[2];
+                haveGoal = true;
+                reviving = d < 64.0f;
+            }
+        }
+        if (haveGoal) nb.doing = reviving ? "reviving" : "going to revive";
+        // else the host (or the first other player)
+        if (!haveGoal) {
+            for (int i = 0; i < com_maxclients->current.integer; ++i) {
+                if (i == clientNum || !IsPlayingPlayer(i) || svs.clients[i].bIsTestClient)
+                    continue;
+                const float *o = g_entities[i].client->ps.origin;
+                if (Dist3D(ps->origin, o) > 220.0f) {
+                    goal[0] = o[0]; goal[1] = o[1]; goal[2] = o[2];
+                    haveGoal = true;
+                    if (nb.target < 0) nb.doing = "following";
+                }
+                break;
+            }
+        }
+    }
+
+    // --- movement
+    float moveDir[2] = { 0.0f, 0.0f };
+    bool moving = false;
+    if (!down && !reviving) {
+        float wp[3];
+        if (haveGoal && NextWaypoint(nb, clientNum, ps->origin, eye, goal, wp)) {
+            moveDir[0] = wp[0] - ps->origin[0];
+            moveDir[1] = wp[1] - ps->origin[1];
+            moving = true;
+        }
+        // a zombie at arm's length: step back from it while shooting (not while knifing)
+        if (nb.target >= 0 && nb.targetDist < 110.0f && nb.targetDist > 60.0f) {
+            moveDir[0] = ps->origin[0] - g_entities[nb.target].r.currentOrigin[0];
+            moveDir[1] = ps->origin[1] - g_entities[nb.target].r.currentOrigin[1];
+            moving = true;
+        }
+        // stuck: no progress in a second while trying to move -> jump and sidestep, then a new path
+        if (now >= nb.checkAt) {
+            if (moving && Dist2D(ps->origin, nb.checkPos) < 20.0f && now >= nb.unstickUntil) {
+                nb.unstickUntil = now + 700;
+                nb.strafe = -nb.strafe;
+                nb.repathAt = 0;
+            }
+            nb.checkAt = now + 1000;
+            nb.checkPos[0] = ps->origin[0]; nb.checkPos[1] = ps->origin[1]; nb.checkPos[2] = ps->origin[2];
+        }
+    }
+
+    // --- aim: the target, else where it walks
+    if (nb.target >= 0) {
+        float dir[3] = { aimPoint[0] - eye[0], aimPoint[1] - eye[1], aimPoint[2] - eye[2] }, ang[3];
+        vectoangles(dir, ang);
+        TurnToward(nb, AngleNormalize180(ang[0]), ang[1], dt);
+        nb.aimErr = std::max(std::fabs(AngleNormalize180(ang[0] - nb.aim[0])), std::fabs(AngleNormalize180(ang[1] - nb.aim[1])));
+    } else if (moving && (moveDir[0] != 0.0f || moveDir[1] != 0.0f)) {
+        const float yaw = std::atan2(moveDir[1], moveDir[0]) * 57.29578f;
+        TurnToward(nb, 0.0f, yaw, dt);
+        nb.aimErr = 0.0f;
+    }
+    float angles[3] = { nb.aim[0], nb.aim[1], 0.0f };
+    SetCmdAngles(cmd, client, angles);
+
+    if (moving) {
+        const float len = std::sqrt(moveDir[0] * moveDir[0] + moveDir[1] * moveDir[1]);
+        if (len > 1.0f) {
+            const float rel = (std::atan2(moveDir[1], moveDir[0]) * 57.29578f - nb.aim[1]) * 0.017453292f;
+            cmd->forwardmove = (char)Clamp8((int)(std::cos(rel) * 127.0f));
+            cmd->rightmove = (char)Clamp8((int)(-std::sin(rel) * 127.0f));
+        }
+    }
+    if (now < nb.unstickUntil) {
+        cmd->rightmove = (char)(nb.strafe * 127);
+        if (now + 600 > nb.unstickUntil)
+            cmd->button_bits.array[0] |= kBtnJump;
+    }
+
+    // --- shoot, knife, reload, revive
+    const int clip = weapon > 0 ? BG_GetAmmoInClip(ps, (unsigned)weapon) : 0;
+    const int reserve = weapon > 0 ? BG_WeaponAmmo(ps, (unsigned)weapon) - clip : 0;
+    if (reviving) {
+        cmd->button_bits.array[0] |= kBtnUse;
+    } else if (nb.target >= 0) {
+        if (nb.targetDist < 64.0f && now >= nb.meleeAt) {
+            cmd->button_bits.array[0] |= kBtnMelee;
+            nb.meleeAt = now + 450;
+        } else if (clip > 0) {
+            const float allowed = std::atan2(22.0f, nb.targetDist > 1.0f ? nb.targetDist : 1.0f) * 57.29578f + 2.0f;
+            if (nb.aimErr < allowed) {
+                const WeaponDef *d = BG_GetWeaponDef((unsigned)weapon);
+                // full auto: hold; the others: press and let go, one shot a press
+                if ((d && d->fireType == WEAPON_FIRETYPE_FULLAUTO) || (nb.frame & 1))
+                    cmd->button_bits.array[0] |= kBtnFire;
+            }
+        } else if (reserve > 0 && now >= nb.reloadAt) {
+            cmd->button_bits.array[0] |= kBtnReload;
+            nb.reloadAt = now + 300;
+        }
+    } else if (weapon > 0 && reserve > 0 && now - nb.lastSeen > 1500 && now >= nb.reloadAt) {
+        const WeaponVariantDef *v = BG_GetWeaponVariantDef((unsigned)weapon);
+        if (v && clip < v->iClipSize / 2) {
+            cmd->button_bits.array[0] |= kBtnReload;
+            nb.reloadAt = now + 300;
+        }
+    }
+}
+}  // namespace
+
+// Jool Menu: add one bot, take the last one away, count them
+int T5_ZmBot_Add()
+{
+    gentity_s *ent = SV_AddTestClient();
+    if (!ent)
+        return -1;
+    const int n = ent->s.number;
+    if (n >= 0 && n < 64) {
+        s_native[n] = NativeBot();
+        s_native[n].on = true;
+    }
+    Com_Printf(15, "[t5] zombies bot %d added\n", n);
+    return n;
+}
+
+bool T5_ZmBot_Kick()
+{
+    for (int i = com_maxclients->current.integer - 1; i > 0; --i) {
+        if (i < 64 && s_native[i].on && svs.clients[i].header.state >= CS_CONNECTED && svs.clients[i].bIsTestClient) {
+            s_native[i].on = false;
+            SV_DropClient(&svs.clients[i], "EXE_PLAYERKICKED", 0, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+int T5_ZmBot_Count()
+{
+    int c = 0;
+    for (int i = 1; i < com_maxclients->current.integer && i < 64; ++i)
+        if (s_native[i].on && svs.clients[i].header.state >= CS_CONNECTED && svs.clients[i].bIsTestClient)
+            ++c;
+    return c;
+}
+
+// Bots that wait as spectators (they joined during a round): the map's own respawn, given by the caller
+void T5_ZmBot_ServerFrame(int respawnFunc)
+{
+    static int s_tryAt[64];
+    for (int i = 1; i < com_maxclients->current.integer && i < 64; ++i) {
+        if (!s_native[i].on || svs.clients[i].header.state != CS_ACTIVE)
+            continue;
+        gentity_s *e = &g_entities[i];
+        if (!e->client || e->client->sess.sessionState != SESS_STATE_SPECTATOR)
+            continue;
+        if (!respawnFunc || svs.time < s_tryAt[i])
+            continue;
+        s_tryAt[i] = svs.time + 5000;
+        Com_Printf(15, "[t5] zombies bot %d: spawning it\n", i);
+        Scr_FreeThread(Scr_ExecEntThread(e, respawnFunc, 0), SCRIPTINSTANCE_SERVER);
     }
 }
 
@@ -1390,6 +1813,9 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     if (s_botOffhand[clientNum] >= 0)
         cmd->offHandIndex = (unsigned short)s_botOffhand[clientNum];
 #endif
+    // T5Jool's own bot, unless a script drives it
+    if (s_native[clientNum].on && !b.custom && !b.overrides)
+        NativeBotCmd(clientNum, cmd, const_cast<gclient_s *>(client));
     if (b.custom) {
         cmd->forwardmove = (char)b.forward;
         cmd->rightmove = (char)b.right;
@@ -1438,7 +1864,7 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
         ++s_logs[clientNum];
         Com_Printf(23, "[t5] bot %d: %s move %d %d buttons %08x %08x aim %.0f %.0f at %.0f %.0f %.0f health %d pm %d weapon %d state %d"
                    "; last 2 s: fire held %u cmds, melee %u, shots %u, clip %d, weapFlags %x pm_flags %x\n",
-                   clientNum, b.custom ? "script" : (b.overrides ? "override" : "idle"), (int)cmd->forwardmove,
+                   clientNum, b.custom ? "script" : (b.overrides ? "override" : (s_native[clientNum].on ? s_native[clientNum].doing : "idle")), (int)cmd->forwardmove,
                    (int)cmd->rightmove, cmd->button_bits.array[0], cmd->button_bits.array[1], b.hasAngles ? b.angles[0] : 0.0f,
                    b.hasAngles ? b.angles[1] : 0.0f, client->ps.origin[0], client->ps.origin[1], client->ps.origin[2],
                    ent->health, client->ps.pm_type, (int)client->ps.weapon, (int)client->ps.weaponstate,

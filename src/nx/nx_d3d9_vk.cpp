@@ -5235,8 +5235,14 @@ static void nxVkReport(void)
     }
     // Saved while the workers are still busy too: Android often ends the app without running atexit, and a
     // session spent building pipelines then left nothing for the next run (the sky took several restarts).
-    if (s_pipeCacheDirty && !s_pipeSaving) {
+    // At most once a minute: the cache grows to tens of MB (60 on an Adreno 830), and writing all of it every
+    // ten seconds of a new map kept the storage and a core busy (and the driver's cache lock, which the
+    // pipeline workers need) for the whole first minutes of play.
+    static double s_lastCacheSave = -1e9;
+    const double nowSave = nxVkNowMs();
+    if (s_pipeCacheDirty && !s_pipeSaving && nowSave - s_lastCacheSave >= 60000.0) {
         s_pipeCacheDirty = false;
+        s_lastCacheSave = nowSave;
         nxVkSavePipelineCacheAsync();
     }
     memset(&s_stat, 0, sizeof(s_stat));

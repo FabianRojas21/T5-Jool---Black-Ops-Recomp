@@ -690,7 +690,12 @@ static char *nxTranslate(const DWORD *tok, NxShaderInfo *info, bool vk)
         // GLSL's sampler2D returns the depth itself, so the device marks the samplers that hold a depth
         // texture in nxShadowMask and this does the comparison and the filtering.
         o << "uniform int nxShadowMask;\n";
-        o << kShadowFn << "#define nxShadowLod(s, p) nxShadow(s, p)\n";
+        // The sun shadow's texldl taps (four per pixel): with the filtered nxShadow each was four fetches, sixteen
+        // in all, since 0.22, a real cost on the GPUs that run OpenGL ES. Here each tap is one compared fetch, as
+        // many as 0.21 made, and the shader's own four taps still soften the edge. T5_GL_SHADOW=pcf filters each.
+        static const bool pcf = [] { const char *e = getenv("T5_GL_SHADOW"); return e && !strcmp(e, "pcf"); }();
+        o << kShadowFn << (pcf ? "#define nxShadowLod(s, p) nxShadow(s, p)\n"
+                               : "#define nxShadowLod(s, p) vec4(step((p).z, textureLod(s, (p).xy, 0.0).r))\n");
         // Alpha test through discard (the core profile has no GL_ALPHA_TEST).
         o << "uniform int uAlphaTestFunc;\n";
         // T5Jool: 1 while the target is a 16-bit unorm format held as half floats (OpenGL ES has no

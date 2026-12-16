@@ -336,7 +336,9 @@ void __cdecl CL_SetFOVSensitivityScale(int localClientNum, float scale)
 {
     // T5Jool: logged when it changes, for the look that slows down after Redemption's helicopter crash
     static float s_last = 1.0f;
-    if (localClientNum == 0 && fabsf(scale - s_last) > 0.05f) {
+    static int s_lines;   // a few hundred at most: aiming changes it over several frames each time
+    if (localClientNum == 0 && fabsf(scale - s_last) > 0.05f && s_lines < 200) {
+        ++s_lines;
         Com_Printf(14, "[t5] look sensitivity scale %.2f (was %.2f)\n", scale, s_last);
         s_last = scale;
     }
@@ -344,7 +346,9 @@ void __cdecl CL_SetFOVSensitivityScale(int localClientNum, float scale)
         // and the field of view the scripts set (Redemption sets 75 in the Huey, 40 zoomed, then its saved value)
         static float s_fov = -1.0f;
         const dvar_s *fov = localClientNum == 0 ? Dvar_FindVar("cg_fov") : nullptr;
-        if (fov && fabsf(fov->current.value - s_fov) > 0.5f) {
+        static int s_fovLines;
+        if (fov && fabsf(fov->current.value - s_fov) > 0.5f && s_fovLines < 200) {
+            ++s_fovLines;
             Com_Printf(14, "[t5] cg_fov %.1f (was %.1f)\n", fov->current.value, s_fov);
             s_fov = fov->current.value;
         }
@@ -945,7 +949,14 @@ void __cdecl CL_CapTurnRate(int localClientNum, float maxPitchSpeed, float maxYa
     {
         // T5Jool: logged when it changes (degrees a second; 0 = no cap)
         static float s_pitch, s_yaw;
-        if (localClientNum == 0 && (fabsf(maxPitchSpeed - s_pitch) > 2.0f || fabsf(maxYawSpeed - s_yaw) > 2.0f)) {
+        // At most once a second and 200 lines: in the Huey it changes between two values every frame, and a log
+        // line a frame made the game stutter there.
+        static int s_capLines, s_capLast = -100000;
+        const int capNow = Sys_Milliseconds();
+        if (localClientNum == 0 && (fabsf(maxPitchSpeed - s_pitch) > 2.0f || fabsf(maxYawSpeed - s_yaw) > 2.0f)
+            && capNow - s_capLast >= 1000 && s_capLines < 200) {
+            s_capLast = capNow;
+            ++s_capLines;
             Com_Printf(14, "[t5] turn rate cap: pitch %.0f yaw %.0f deg/s\n", maxPitchSpeed, maxYawSpeed);
             s_pitch = maxPitchSpeed;
             s_yaw = maxYawSpeed;

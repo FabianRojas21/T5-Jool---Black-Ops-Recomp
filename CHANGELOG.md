@@ -2,26 +2,39 @@
 
 ## Unreleased
 
+## v0.23-alpha
+*December 2026*
+
+> **Plutonium scripts for real**: Plutonium T5's script functions, so mods like Zombies bot scripts load and run; a much faster **native Vulkan renderer** (split-screen from about 60 to 100-120 fps, Vulkan commands on a thread of their own); **OpenGL ES** without the stutter at the start of a round; **split-screen** with a field of view for each player; no more **black screen** coming back from the recent apps; and the **Redemption** landing fixed.
+
 ### Scripts
-- **All of Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
+- **Plutonium T5's script functions**: bots (`addTestClient`, `botMovement`, `botAngles`, `botAction` and the overrides), pathfinding (`generatePath`, path node numbers and links), files under `scriptdata/`, `replaceBuiltinFunction` and `invokeBuiltin`, dvar change events, `notifyOnPlayerCommand`, struct and field access, random systems and the rest, so Plutonium scripts such as Zombies bot scripts load and run
+- Zombies bots: names from `bots.txt`, they buy, hold and switch to their weapons, and `self.name` gives a player's name as on Plutonium
+- A script that calls functions this game does not have is left out with a line in the log, instead of stopping the level
+
+### Performance
+- **Native Vulkan in split-screen**: from about 60 to 100-120 fps. Occlusion queries no longer wait for the GPU, texture sets and pipelines are reused within a frame, and Vulkan commands are recorded on a thread of their own as DXVK does (`T5_VK_CSTHREAD=0` turns it off)
+- **Native Vulkan back to 0.21 speed** solo: the 0.22 occlusion queries made the CPU wait for the GPU every frame
+- **OpenGL ES**: new shaders met in game are compiled on a thread of their own instead of stalling the frame 20-40 ms each (the stutter at the start of a round); their draws wait a moment, as on Vulkan (`T5_GL_ASYNC=0` turns it off)
 
 ### Fixes
-- Redemption: the Huey lands when it flies over the landing marker. The landing pad trigger ended just below the helicopter's locked altitude, so passing a little high did nothing; it is now 600 units taller once the enemy Hind is down.
-- Android, native Vulkan: coming back to the game from the recent apps no longer leaves a black screen. Android gives the app a new window when it returns; the Vulkan surface and swap chain are now made again for it.
-- OpenGL: new shaders met in game are compiled on a thread of their own, with a context sharing the GL thread's objects, instead of stalling the frame 20-40 ms each (the stutter at the start of a round). Draws wait for them, as on Vulkan. `T5_GL_ASYNC=0` turns it off.
-- Native Vulkan: Vulkan commands are recorded on a thread of their own, as DXVK does, so the game's render thread goes on while the driver encodes them (`T5_VK_CSTHREAD=0` turns it off).
-- Zombies: bots switch to the weapons they buy (`switchToWeapon` on a bot went to the multiplayer bot AI).
-- Native Vulkan: texture sets are reused within a frame when a material is drawn again, as in split-screen's second view.
-- Split-screen: the lower player's view no longer zooms when the upper player aims; each view has its own field of view.
-- Split-screen on native Vulkan: occlusion queries read in the frame that issued them no longer wait for the GPU (4-5 ms a frame).
-- Zombies: bots hold and fire the weapons the game gives them. A weapon switch is answered by the player's client, which a bot does not have, so bots stayed empty-handed.
-- Script `iprintln` and `iprintlnbold` messages also go to the log, for debugging mods.
-- Zombies: `self.name` on a player gives the player's name, as on Plutonium (stock SP only had `playername`). Bot scripts printed and compared undefined names.
-- **Vulkan native back to 0.21 speed**: the new occlusion queries (sun flare, lamp glows) made the CPU wait for the GPU every frame; they now use the latest finished count. Model detail at a wide FOV is a middle ground between 0.21 and 0.22
-- **Blinking lights with Effects reduced** (the Low and Medium presets): the perk machines' lights and other steady glows no longer blink on and off
-- **Black screen after Home**: pressing Play while the previous game was still running in the background now closes it first
-- **Jool Menu > Zombies > Go to round** works again ("this map has no round counter" on every map), and the best Zombies round is recorded in the stats
-- **Scripts**: a script that calls functions this game does not have (Plutonium's bot functions, for example) is left out with a line in the log, instead of stopping the level (Zombies would not start)
+- **Black screen after the recent apps (native Vulkan)**: coming back to the game makes the window surface again
+- **Black screen after Home**: pressing Play while the previous game was still running in the background closes it first
+- **Split-screen**: the lower player's view no longer zooms when the upper player aims
+- **Redemption**: the Huey lands when it flies over the landing marker (passing a little high did nothing)
+- **Blinking lights with Effects reduced** (Low and Medium presets): perk machine lights and other steady glows no longer blink
+- **Jool Menu > Zombies > Go to round** works again, and the best Zombies round is recorded in the stats
+- Model detail at a wide FOV is a middle ground between 0.21 and 0.22
+
+### For testers
+- Script `iprintln` messages go to the log; `+set t5_scriptDump <name>` copies matching level scripts into it
+- The log reports where the frame time goes (native Vulkan and OpenGL ES), vehicle controls, the look speed cap and FOV changes
+
+### Known issues
+- Bots in Zombies bot scripts still do not fire
+- The **flashlight casts no shadows**
+- **Split-screen** is experimental: Zombies only, heavy on weak devices
+- **Weak GPUs** (Adreno 610, Mali-G52, PowerVR): heavy maps stay slow; DXVK and Vulkan native need a Vulkan 1.3 driver, otherwise use OpenGL ES
 
 ## v0.22-alpha
 *December 2026*

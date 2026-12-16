@@ -265,7 +265,7 @@ footer p{max-width:780px;margin-top:18px;line-height:1.7}
   <div class="readout tl mono" aria-hidden="true"><span>SYS // T5JOOL</span><span id="clock">00:00:00</span></div>
   <div class="readout tr mono" aria-hidden="true"><span>FPS <b id="fps">120</b></span><span class="bars"><i></i><i></i><i></i><i></i><i></i></span></div>
   <div class="readout bl mono" aria-hidden="true"><span>LAT <b id="lat">45.0782</b></span><span>LON <b id="lon">12.6513</b></span></div>
-  <div class="readout br mono" aria-hidden="true"><span>BUILD v0.22-alpha</span><span>ARM64 · X86_64</span></div>
+  <div class="readout br mono" aria-hidden="true"><span>BUILD v0.23-alpha</span><span>ARM64 · X86_64</span></div>
 
   <div class="hero-core wrap">
     <div class="frame">
@@ -281,7 +281,7 @@ footer p{max-width:780px;margin-top:18px;line-height:1.7}
     <div class="cta">
       <a class="btn primary" href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/releases">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-        <span>Deploy v0.22</span>
+        <span>Deploy v0.23</span>
       </a>
       <a class="btn" href="https://discord.gg/rcMeKZcShx"><span>Join the Discord</span></a>
     </div>
@@ -347,11 +347,13 @@ footer p{max-width:780px;margin-top:18px;line-height:1.7}
   <div class="wrap">
     <div class="reveal">
       <div class="kicker">// What's new</div>
-      <h2>v0.22-alpha</h2>
+      <h2>v0.23-alpha</h2>
       <div class="head-line" style="margin:0 0 18px"></div>
-      <p class="lead">Plutonium-style scripts for every mode, sturdier mods and custom maps, campaign checkpoints reloaded as on PC after a death, and graphics fixes: soft shadows, the sun flare, rain without streaks, the Project Nova flashlight and model detail at a wide field of view. Full list in the <a href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/blob/main/CHANGELOG.md">changelog</a>.</p>
+      <p class="lead">Plutonium T5's script functions, so Zombies bot scripts and other Plutonium mods run; a much faster native Vulkan renderer, with split-screen from about 60 to 100-120 fps; OpenGL ES without the stutter at the start of a round; and fixes for the black screen after the recent apps, split-screen zoom and the Redemption landing. Full list in the <a href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/blob/main/CHANGELOG.md">changelog</a>.</p>
     </div>
     <div class="grid">
+      <div class="hud card reveal"><span class="scan"></span><h3>Plutonium functions</h3><p>New in v0.23: bots, pathfinding, files and detours from Plutonium T5, so Zombies bot scripts and other mods run.</p></div>
+      <div class="hud card reveal"><span class="scan"></span><h3>Faster Vulkan</h3><p>New in v0.23: native Vulkan records its commands on a thread of its own; split-screen runs at 100-120 fps.</p></div>
       <div class="hud card reveal"><span class="scan"></span><h3>Plutonium scripts</h3><p>New in v0.22: drop .gsc scripts into the scripts folder and they load with every level, in Campaign, Zombies and Multiplayer.</p></div>
       <div class="hud card reveal"><span class="scan"></span><h3>Native Vulkan</h3><p>New in v0.21 (experimental): the game draws through Vulkan directly, no DXVK in between, with its own performance overlay.</p></div>
       <div class="hud card reveal"><span class="scan"></span><h3>Smoother OpenGL ES</h3><p>New in v0.21: the renderer runs on its own thread, and dark maps, glow and blur are fixed.</p></div>
@@ -489,6 +491,7 @@ footer p{max-width:780px;margin-top:18px;line-height:1.7}
       <div class="item done reveal"><div class="when">DONE · v0.20</div><h4>Jool Menu Zombies and mod weapons</h4><p>Perks, rounds and power-ups in the Jool Menu, split-screen on custom maps, mod weapons in zones, checkpoint freeze fix.</p></div>
       <div class="item done reveal"><div class="when">DONE · v0.21</div><h4>Native Vulkan and smoother OpenGL ES</h4><p>A native Vulkan renderer (experimental), OpenGL ES on its own thread, bloom and fog fixes.</p></div>
       <div class="item done reveal"><div class="when">DONE · v0.22</div><h4>Scripts and graphics fixes</h4><p>Plutonium-style scripts, sturdier mods, checkpoint reload after a death, soft shadows, rain, sun flare and flashlight fixes.</p></div>
+      <div class="item done reveal"><div class="when">DONE · v0.23</div><h4>Plutonium functions and faster Vulkan</h4><p>Plutonium T5 script functions, native Vulkan on two threads, OpenGL ES without round-start stutter.</p></div>
       <div class="item reveal"><div class="when">PLANNED</div><h4>Faster textures on OpenGL ES</h4><p>Textures converted once to a format phone GPUs read directly, for big outdoor maps on weak devices.</p></div>
       <div class="item now reveal"><div class="when">IN PROGRESS</div><h4>v0.8 features on the new engine</h4><p>Solo saves, Dead Ops Arcade and Zombies co-op online.</p></div>
       <div class="item now reveal"><div class="when">IN PROGRESS</div><h4>Mali GPU support</h4><p>Experimental, with PanVK or the OpenGL ES renderer: we need testers with Mali devices.</p></div>

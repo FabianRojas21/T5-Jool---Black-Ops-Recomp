@@ -245,6 +245,8 @@ bool G_CheckpointDiskSave_SP(char* map,int mapSize,int* skill){
     if(map&&mapSize>0)I_strncpyz(map,save.map.c_str(),mapSize);if(skill)*skill=save.skill;return true;
 }
 void G_CheckpointArmDiskResume_SP(){diskResumeArmed=true;}
+// A level restart after a death is waiting to load the checkpoint: the level's intro movie is skipped meanwhile
+bool G_CheckpointDiskResumePending_SP(){return diskResumeArmed||diskRestorePending;}
 // After G_SetupWeaponDef, before the level's scripts register their weapons: register the saved
 // checkpoint's weapons first, in its order, so every saved weapon number means the same weapon.
 void G_CheckpointRegisterSavedWeapons_SP(){

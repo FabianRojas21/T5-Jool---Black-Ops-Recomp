@@ -12,5 +12,6 @@ int G_CheckpointRestoreLevelTime_SP();   // level.time of the last restore, -1 b
 // the next campaign map restore it once the player is in.
 bool G_CheckpointDiskSave_SP(char* map,int mapSize,int* skill);
 void G_CheckpointArmDiskResume_SP();
+bool G_CheckpointDiskResumePending_SP();
 void G_CheckpointRegisterSavedWeapons_SP();
 #endif

@@ -20979,6 +20979,28 @@ static void GScr_ContinueAfterDeath_SP()
     // campaign_checkpoint_reload 0 restores in place, which is quicker.
     static const dvar_s *reload = _Dvar_RegisterBool("campaign_checkpoint_reload", true, 0,
         "After a death, restart the level and load the checkpoint into it (as retail) instead of restoring over it");
+    // 0.24: the restart replayed the level's opening (its movie or scripted scene) at every death. Now the
+    // checkpoint is restored in place, as in 0.21, and the level only starts again after that many in-place
+    // restores in a row on the same map, before the damage adds up.
+    static const dvar_s *inPlaceMax = _Dvar_RegisterInt("campaign_checkpoint_inplace", 2, 0, 100, 0,
+        "In-place checkpoint restores after a death before the level is started again (0 = always start again)");
+    static char s_inPlaceMap[64];
+    static int s_inPlace;
+    if (I_stricmp(s_inPlaceMap, Dvar_GetString("mapname")))
+    {
+        I_strncpyz(s_inPlaceMap, Dvar_GetString("mapname"), sizeof(s_inPlaceMap));
+        s_inPlace = 0;
+    }
+    if (!(reload && reload->current.enabled) || (inPlaceMax && s_inPlace < inPlaceMax->current.integer))
+    {
+        if (G_CheckpointTryLoad_SP())
+        {
+            ++s_inPlace;
+            Com_Printf(15, "CHECKPOINT_RELOAD {\"in_place\":%i}\n", s_inPlace);
+            return;
+        }
+    }
+    s_inPlace = 0;
     char savedMap[64] = {};
     if (reload && reload->current.enabled && G_CheckpointDiskSave_SP(savedMap, sizeof(savedMap), nullptr)
         && !I_stricmp(savedMap, Dvar_GetString("mapname")))

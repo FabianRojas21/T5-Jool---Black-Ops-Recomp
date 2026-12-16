@@ -6,11 +6,25 @@
 #include "client.h"
 #include <client_mp/cl_cgame_mp.h>
 #include <qcommon/cmd.h>
+#ifdef KISAK_SP
+#include <game_mp/g_checkpoint_sp.h>
+#include <server_mp/sv_main_mp.h>
+#endif
 
 bool cin_skippable = true;
 
 void __cdecl SCR_DrawCinematic()
 {
+#ifdef KISAK_SP
+    // T5Jool: after a death the level starts again and the checkpoint is loaded into it; a level that opens
+    // with a movie played it again at every death, the game paused under it. Skipped while that load waits.
+    if ( R_Cinematic_IsStarted() && !R_Cinematic_IsFinished() && sv.state == SS_GAME
+        && CL_GetLocalClientConnectionState(0) == CA_ACTIVE && G_CheckpointDiskResumePending_SP() )
+    {
+        Com_Printf(14, "[t5] intro movie skipped: the checkpoint is being loaded\n");
+        R_Cinematic_StopPlayback();
+    }
+#endif
     if ( R_Cinematic_IsNextReady() )
         R_Cinematic_StartNextPlayback();
     if ( R_Cinematic_IsFinished() )

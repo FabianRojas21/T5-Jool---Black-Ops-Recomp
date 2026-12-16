@@ -6,6 +6,7 @@
 - **T5Jool's own bots.** Jool Menu > Zombies > **Add bot** adds a bot that plays with you, up to three (four players in all); **Remove bot** takes the last one away. No script mod is needed: the game plays the bot itself. It follows you along the map's paths and gets itself unstuck, shoots the nearest zombie it can see (it turns to aim like a player, not instantly), reloads, knifes zombies that reach it, switches to a weapon that has ammo, and revives players who are down. A bot added during a round spawns right away where the map allows it, otherwise at the next round. First version: it doesn't buy weapons or perks or open doors yet.
 
 ### Fixes
+- **Campaign: no more opening scene at every death.** Since 0.22 a death started the level again and then loaded the checkpoint, so levels that open with a movie or a scene replayed it each time. The checkpoint is now loaded in place again, as in 0.21; only every third death in a row restarts the level (to keep long levels stable), and then the opening movie is skipped. `campaign_checkpoint_inplace` sets how many in-place loads come before a restart (0 = always restart).
 - **Launcher: no more broken layout with a large font or display size.** With Samsung's Screen zoom or Android's Display size turned up, the version label stood one letter per line and the mode cards had no room. The launcher now keeps its font at 100% at most and its screen at least 360 dp high; the game itself is unchanged.
 
 ### Performance

@@ -1777,21 +1777,44 @@ int T5_ZmBot_Count()
     return c;
 }
 
-// Bots that wait as spectators (they joined during a round): the map's own respawn, given by the caller
+// Bots that wait as spectators (they join during a round, and the zombies scripts only spawn players at the
+// start of the game). The map's spectator_respawn needs data the scripts give a player at its first spawn,
+// which a bot never had (it crashed on one in 0.24 tests); the bot is spawned here instead, beside the host on
+// the nearest path node, and the scripts get "spawned_player" as for any player (loadout, points).
 void T5_ZmBot_ServerFrame(int respawnFunc)
 {
+    (void)respawnFunc;
     static int s_tryAt[64];
     for (int i = 1; i < com_maxclients->current.integer && i < 64; ++i) {
         if (!s_native[i].on || svs.clients[i].header.state != CS_ACTIVE)
             continue;
         gentity_s *e = &g_entities[i];
-        if (!e->client || e->client->sess.sessionState != SESS_STATE_SPECTATOR)
+        if (!e->client || e->client->sess.sessionState != SESS_STATE_SPECTATOR || svs.time < s_tryAt[i])
             continue;
-        if (!respawnFunc || svs.time < s_tryAt[i])
+        s_tryAt[i] = svs.time + 3000;
+        // the host (first real player), alive and playing
+        int host = -1;
+        for (int k = 0; k < com_maxclients->current.integer; ++k)
+            if (k != i && IsPlayingPlayer(k) && !svs.clients[k].bIsTestClient) { host = k; break; }
+        if (host < 0)
             continue;
-        s_tryAt[i] = svs.time + 5000;
-        Com_Printf(15, "[t5] zombies bot %d: spawning it\n", i);
-        Scr_FreeThread(Scr_ExecEntThread(e, respawnFunc, 0), SCRIPTINSTANCE_SERVER);
+        const gclient_s *hc = g_entities[host].client;
+        float origin[3] = { hc->ps.origin[0], hc->ps.origin[1], hc->ps.origin[2] };
+        const int node = NearestNode(hc->ps.origin, 256.0f);
+        if (node >= 0 && Dist2D(Nodes()[node].constant.vOrigin, hc->ps.origin) > 24.0f) {
+            const float *n = Nodes()[node].constant.vOrigin;
+            origin[0] = n[0]; origin[1] = n[1]; origin[2] = n[2];
+        } else {
+            origin[0] += 40.0f;   // beside the host, not inside
+        }
+        const float angles[3] = { 0.0f, hc->ps.viewangles[1], 0.0f };
+        Com_Printf(15, "[t5] zombies bot %d: spawned beside player %d at %.0f %.0f %.0f\n", i, host, origin[0], origin[1], origin[2]);
+        e->client->sess.sessionState = SESS_STATE_PLAYING;
+        ClientSpawn(e, origin, angles);
+        s_native[i].aimInit = false;
+        const unsigned name = Scr_AllocString("spawned_player", 1, SCRIPTINSTANCE_SERVER);
+        Scr_Notify(e, (unsigned short)name, 0);
+        SL_RemoveRefToString(SCRIPTINSTANCE_SERVER, name);
     }
 }
 

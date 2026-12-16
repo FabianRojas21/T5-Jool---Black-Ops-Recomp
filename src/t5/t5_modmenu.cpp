@@ -932,7 +932,7 @@ void T5_ModMenu_ServerFrame()
             if (n < 0)
                 Notice("No free player slot for a bot (four players at most)");
             else
-                Notice(s_respawnFunc ? "Bot added" : "Bot added: it joins at the next round");
+                Notice("Bot added: it spawns beside you");
             break;
         }
         case JOB_BOT_KICK:

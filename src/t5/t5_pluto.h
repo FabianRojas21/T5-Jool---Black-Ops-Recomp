@@ -37,6 +37,7 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd);
 int T5_ZmBot_Add();
 bool T5_ZmBot_Kick();
 int T5_ZmBot_Count();
+int T5_ZmBot_Wanted();
 void T5_ZmBot_ServerFrame(int respawnFunc);
 
 // T5_Pluto_LoadScripts: what the previous scripts set up (replacements, watches, files...) goes.

@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Zombies
-- **T5Jool's own bots.** Jool Menu > Zombies > **Add bot** adds a bot that plays with you, up to three (four players in all); **Remove bot** takes the last one away. No script mod is needed: the game plays the bot itself. It follows you along the map's paths and gets itself unstuck, shoots the nearest zombie it can see (it turns to aim like a player, not instantly), reloads, knifes zombies that reach it, switches to a weapon that has ammo, and revives players who are down. A bot added during a round spawns right away where the map allows it, otherwise at the next round. First version: it doesn't buy weapons or perks or open doors yet.
+- **T5Jool's own bots.** Jool Menu > Zombies > **Bots** sets how many bots play with you (up to three, saved); **Restart the map with them** starts the map again and they join with you, as co-op players. They join at the start of a map, because the game only spawns players then. No script mod is needed: the game plays the bot itself. It follows you along the map's paths and gets itself unstuck, shoots the nearest zombie it can see (it turns to aim like a player, not instantly), reloads, knifes zombies that reach it, switches to a weapon that has ammo, and revives players who are down. With bots the game counts as co-op (no solo Quick Revive). First version: it doesn't buy weapons or perks or open doors yet.
 
 ### Fixes
 - **Android 17: the app now targets it (API 37).** The Back gesture keeps working in the game (it opens the menu, as before) and in the launcher; the camo editor stays clear of the status bar. On Android 17 the app asks once for **Nearby devices / local network** access: it is only needed for LAN games on the same Wi-Fi, internet games work without it.

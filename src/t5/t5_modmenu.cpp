@@ -341,8 +341,8 @@ void Build(gentity_s *ent)
         add("Go to round  (Left / Right to pick)", std::to_string(s_roundTarget) + "  (now " + std::to_string(LevelInt("round_number", 0)) + ")", ZM_ROUND);
         add("Drop power-up  (Left / Right to pick)", kPowerups[s_powerup].label, ZM_POWERUP);
         add("Pack-a-Punch this weapon", "", PAP);
-        add("Add bot (plays with you)", std::to_string(T5_ZmBot_Count()) + " in game", ZM_BOT_ADD);
-        add("Remove bot", "", ZM_BOT_KICK);
+        add("Bots (play with you)", std::to_string(T5_ZmBot_Wanted()) + "  <  >", ZM_BOT_ADD);
+        add("Restart the map with them", std::to_string(T5_ZmBot_Count()) + " in game now", ZM_BOT_KICK);
         add("Back", "", BACK);
         break;
 #endif
@@ -441,8 +441,16 @@ void Activate(gentity_s *ent, int id, int dir)
         Queue(JOB_POWERUP, s_powerup);
         return;
     case ZM_BOT_ADD:
-        if (!change) Queue(JOB_BOT_ADD, 0);
+    {
+        // the count is a setting: bots join at the start of a map (fewer: the extra ones leave at once)
+        int n = T5_ZmBot_Wanted() + (change ? (dir < 0 ? -1 : 1) : 1);
+        if (n > 3) n = change ? 3 : 0;
+        if (n < 0) n = 0;
+        Dvar_SetIntByName("t5_zmBots", n);
+        Notice(n > T5_ZmBot_Count() ? "Bots join when the map starts: Restart the map with them"
+                                    : "Bots set");
         return;
+    }
     case ZM_BOT_KICK:
         if (!change) Queue(JOB_BOT_KICK, 0);
         return;
@@ -927,16 +935,10 @@ void T5_ModMenu_ServerFrame()
             break;
         }
         case JOB_BOT_ADD:
-        {
-            const int n = T5_ZmBot_Add();
-            if (n < 0)
-                Notice("No free player slot for a bot (four players at most)");
-            else
-                Notice("Bot added: it spawns beside you");
             break;
-        }
         case JOB_BOT_KICK:
-            Notice(T5_ZmBot_Kick() ? "Bot removed" : "No bot to remove");
+            // the bots join while the restarted map waits for its players
+            Cbuf_AddText(0, "fast_restart\n");
             break;
         case JOB_ROUND:
         {

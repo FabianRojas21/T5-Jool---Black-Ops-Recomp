@@ -19425,6 +19425,13 @@ static void __cdecl GScr_GetNumExpectedPlayers_SP()
         }
     }
 
+    // T5Jool: the Zombies bots of the Jool Menu join at the start; the game waits for them as for co-op players
+    if (!IsDedicatedServer() && !Com_IsMenuLevel(0) && Com_IsZombieMap(Dvar_GetString("mapname")))
+    {
+        count += T5_ZmBot_Wanted();
+        if (count > com_maxclients->current.integer)
+            count = com_maxclients->current.integer;
+    }
     Scr_AddInt(count, SCRIPTINSTANCE_SERVER);
 }
 

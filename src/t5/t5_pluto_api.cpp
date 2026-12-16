@@ -1777,44 +1777,33 @@ int T5_ZmBot_Count()
     return c;
 }
 
-// Bots that wait as spectators (they join during a round, and the zombies scripts only spawn players at the
-// start of the game). The map's spectator_respawn needs data the scripts give a player at its first spawn,
-// which a bot never had (it crashed on one in 0.24 tests); the bot is spawned here instead, beside the host on
-// the nearest path node, and the scripts get "spawned_player" as for any player (loadout, points).
+// How many bots play: Jool Menu > Zombies > Bots (t5_zmBots, saved). They join at the start of the map, before
+// the zombies scripts spawn the players: getnumexpectedplayers counts them, so the game waits for them and spawns
+// them as co-op players. A bot can't join a game already going: the scripts only spawn players at the start
+// (0.24 tests: a bot spawned later had no model or animations and crashed the game).
+int T5_ZmBot_Wanted()
+{
+    static const dvar_s *bots;
+    if (!bots)
+        bots = _Dvar_RegisterInt("t5_zmBots", 0, 0, 3, 1u, "Zombies bots that play with you, from the start of the map");
+    int n = bots->current.integer;
+    if (n > com_maxclients->current.integer - 1)
+        n = com_maxclients->current.integer - 1;
+    return n < 0 ? 0 : n;
+}
+
 void T5_ZmBot_ServerFrame(int respawnFunc)
 {
     (void)respawnFunc;
-    static int s_tryAt[64];
-    for (int i = 1; i < com_maxclients->current.integer && i < 64; ++i) {
-        if (!s_native[i].on || svs.clients[i].header.state != CS_ACTIVE)
-            continue;
-        gentity_s *e = &g_entities[i];
-        if (!e->client || e->client->sess.sessionState != SESS_STATE_SPECTATOR || svs.time < s_tryAt[i])
-            continue;
-        s_tryAt[i] = svs.time + 3000;
-        // the host (first real player), alive and playing
-        int host = -1;
-        for (int k = 0; k < com_maxclients->current.integer; ++k)
-            if (k != i && IsPlayingPlayer(k) && !svs.clients[k].bIsTestClient) { host = k; break; }
-        if (host < 0)
-            continue;
-        const gclient_s *hc = g_entities[host].client;
-        float origin[3] = { hc->ps.origin[0], hc->ps.origin[1], hc->ps.origin[2] };
-        const int node = NearestNode(hc->ps.origin, 256.0f);
-        if (node >= 0 && Dist2D(Nodes()[node].constant.vOrigin, hc->ps.origin) > 24.0f) {
-            const float *n = Nodes()[node].constant.vOrigin;
-            origin[0] = n[0]; origin[1] = n[1]; origin[2] = n[2];
-        } else {
-            origin[0] += 40.0f;   // beside the host, not inside
-        }
-        const float angles[3] = { 0.0f, hc->ps.viewangles[1], 0.0f };
-        Com_Printf(15, "[t5] zombies bot %d: spawned beside player %d at %.0f %.0f %.0f\n", i, host, origin[0], origin[1], origin[2]);
-        e->client->sess.sessionState = SESS_STATE_PLAYING;
-        ClientSpawn(e, origin, angles);
-        s_native[i].aimInit = false;
-        const unsigned name = Scr_AllocString("spawned_player", 1, SCRIPTINSTANCE_SERVER);
-        Scr_Notify(e, (unsigned short)name, 0);
-        SL_RemoveRefToString(SCRIPTINSTANCE_SERVER, name);
+    const int wanted = T5_ZmBot_Wanted();
+    int have = T5_ZmBot_Count();
+    // fewer wanted: the last ones leave
+    while (have > wanted && T5_ZmBot_Kick())
+        --have;
+    // more wanted: only in the first seconds of the map, while the game waits for its players
+    if (have < wanted && level.time < 10000) {
+        if (T5_ZmBot_Add() >= 0)
+            ++have;
     }
 }
 

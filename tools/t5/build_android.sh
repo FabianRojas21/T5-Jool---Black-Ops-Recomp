@@ -187,9 +187,10 @@ fi
 export T5_DEPS=$DEPS ANDROID_HOME=$SDK
 echo "sdk.dir=$SDK" > "$ROOT/android/local.properties"
 # 0.24: Android 17 SDK (compileSdk 37) and the build tools AGP 9.3 asks for, if setup.sh ran before
-if [ ! -d "$SDK/platforms/android-37" ] || [ ! -d "$SDK/build-tools/36.0.0" ]; then
+# (the Android 17 platform package is named android-37.0; an old sdkmanager does not list it)
+if ! ls -d "$SDK"/platforms/android-37* >/dev/null 2>&1 || [ ! -d "$SDK/build-tools/36.0.0" ]; then
     yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses >/dev/null || true
-    "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-37" "build-tools;36.0.0"
+    "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-37.0" "build-tools;36.0.0"
 fi
 chmod +x "$ROOT/android/gradlew"
 (cd "$ROOT/android" && ./gradlew --no-daemon -q assembleRelease)

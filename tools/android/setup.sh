@@ -62,7 +62,7 @@ if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
 fi
 SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK"
 yes | $SDKM --licenses >/dev/null || true
-$SDKM "platform-tools" "platforms;android-37" "build-tools;36.0.0" "ndk;$NDK_VER" "cmake;3.22.1"
+$SDKM "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" "ndk;$NDK_VER" "cmake;3.22.1"
 NDK=$SDK/ndk/$NDK_VER
 TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 CMAKE=$SDK/cmake/3.22.1/bin/cmake

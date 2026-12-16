@@ -71,6 +71,37 @@ import java.util.zip.ZipOutputStream;
  * partita precedente e' crashata salva logcat.
  */
 public class LauncherActivity extends Activity {
+
+    /** 0.24: the launcher is laid out for a phone held sideways at the usual sizes. With a large system font or
+     *  display size (Samsung's Screen zoom, Android's Display size) the screen was too short in dp: the version
+     *  label stood one letter per line and the cards under the header got no room at all. Here the font is
+     *  kept at 100% at most and the screen at least 360 dp high (shorter side), only for the launcher. */
+    @Override
+    protected void attachBaseContext(Context base) {
+        Context ctx = base;
+        try {
+            android.content.res.Configuration c = new android.content.res.Configuration(base.getResources().getConfiguration());
+            android.util.DisplayMetrics dm = base.getResources().getDisplayMetrics();
+            boolean changed = false;
+            if (c.fontScale > 1.0f) {
+                c.fontScale = 1.0f;
+                changed = true;
+            }
+            final int shortPx = Math.min(dm.widthPixels, dm.heightPixels);
+            final int minDp = 360;
+            if (c.densityDpi > 0 && shortPx > 0 && shortPx * 160 / c.densityDpi < minDp) {
+                c.densityDpi = Math.max(120, shortPx * 160 / minDp);
+                c.screenWidthDp = dm.widthPixels * 160 / c.densityDpi;
+                c.screenHeightDp = dm.heightPixels * 160 / c.densityDpi;
+                c.smallestScreenWidthDp = shortPx * 160 / c.densityDpi;
+                changed = true;
+            }
+            if (changed)
+                ctx = base.createConfigurationContext(c);
+        } catch (RuntimeException ignored) {
+        }
+        super.attachBaseContext(ctx);
+    }
     private static final int REQ_DRIVER = 1;
     private static final int REQ_FOLDER = 2;
     private static final int REQ_LSFG_DLL = 3;
@@ -418,6 +449,7 @@ public class LauncherActivity extends Activity {
         titleRow.addView(title);
         TextView pill = mono(("ALPHA " + versionName().replace("-alpha", "")).toUpperCase(Locale.US), 10, Color.rgb(11, 11, 12));
         pill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        pill.setSingleLine(true);
         pill.setPadding(dp(8), dp(3), dp(8), dp(3));
         pill.setBackgroundColor(ACCENT);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
@@ -437,10 +469,14 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
         dlp.rightMargin = dp(8);
         chips.addView(dot, dlp);
-        chips.addView(mono(problem == null ? "SYSTEM READY" : "CHECK GAME FILES", 10, TEXT_DIM));
+        TextView state = mono(problem == null ? "SYSTEM READY" : "CHECK GAME FILES", 10, TEXT_DIM);
+        state.setSingleLine(true);
+        chips.addView(state);
         TextView api = mono(mSettings.renderer == 1 ? "OPENGL ES" : mSettings.renderer == 2 ? "VULKAN NATIVE" : "VULKAN / DXVK", 10, TEXT_DIM);
         api.setPadding(dp(20), 0, 0, 0);
-        chips.addView(api);
+        api.setSingleLine(true);
+        if (w >= 640)   // on a narrow screen the renderer is in Settings; the header keeps its room
+            chips.addView(api);
         header.addView(chips);
         content.addView(header);
 

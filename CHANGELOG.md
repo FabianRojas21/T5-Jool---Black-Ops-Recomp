@@ -5,6 +5,9 @@
 ### Zombies
 - **T5Jool's own bots.** Jool Menu > Zombies > **Add bot** adds a bot that plays with you, up to three (four players in all); **Remove bot** takes the last one away. No script mod is needed: the game plays the bot itself. It follows you along the map's paths and gets itself unstuck, shoots the nearest zombie it can see (it turns to aim like a player, not instantly), reloads, knifes zombies that reach it, switches to a weapon that has ammo, and revives players who are down. A bot added during a round spawns right away where the map allows it, otherwise at the next round. First version: it doesn't buy weapons or perks or open doors yet.
 
+### Fixes
+- **Launcher: no more broken layout with a large font or display size.** With Samsung's Screen zoom or Android's Display size turned up, the version label stood one letter per line and the mode cards had no room. The launcher now keeps its font at 100% at most and its screen at least 360 dp high; the game itself is unchanged.
+
 ### Performance
 - **Wide field of view: model detail back to 0.21 on Low.** Since 0.22 a wide FOV (up to 120) no longer lowered model detail as much, so phones drew many more polygons than in 0.21. The new `r_lodFovCap` setting controls it: the Low and Potato qualities, and Model detail Low or Lowest, now use the game's own behaviour (0.21 speed); the other qualities keep the sharper models. `+set r_lodFovCap 0` in Extra command line forces the 0.21 behaviour.
 - **Vulkan native: the command thread only on CPUs with six cores or more.** On four-core phones the extra thread of 0.23 competed with the engine's own threads. `T5_VK_CSTHREAD=1` turns it on anyway, `T5_VK_CSTHREAD=0` turns it off everywhere.

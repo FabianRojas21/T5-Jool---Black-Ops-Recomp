@@ -6,6 +6,10 @@
 #if !defined(_WIN32)
 
 #include <windows.h>
+#include <atomic>
+#ifdef __ANDROID__
+extern std::atomic<int> g_t5WindowGeneration;   // defined with t5gl_NativeWindow
+#endif
 #include "../t5_win32_extra.h"
 
 #include <SDL.h>
@@ -430,6 +434,9 @@ void Translate(const SDL_Event &e)
         Post(wnd, WM_ACTIVATE, WA_INACTIVE, 0);
         break;
     case SDL_APP_DIDENTERFOREGROUND:
+#ifdef __ANDROID__
+        ++g_t5WindowGeneration;   // a new window: the Vulkan renderer makes its surface again
+#endif
         g_focus = wnd;
         Post(wnd, WM_ACTIVATE, WA_ACTIVE, 0);
         break;
@@ -1211,6 +1218,8 @@ HINSTANCE ShellExecuteA(HWND, LPCSTR, LPCSTR file, LPCSTR, LPCSTR, int)
 #include <android/native_window.h>
 
 // For the OpenGL ES renderer (nx_gl_platform.h): the game window as the NDK sees it.
+std::atomic<int> g_t5WindowGeneration{0};
+
 ANativeWindow *t5gl_NativeWindow(void)
 {
     SDL_Window *win = nullptr;

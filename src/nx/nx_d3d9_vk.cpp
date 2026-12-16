@@ -57,6 +57,7 @@
 #include <android/native_window.h>
 #include <vulkan/vulkan_android.h>
 ANativeWindow *t5gl_NativeWindow(void);   // t5_user32.cpp (C++ linkage, as nx_gl_platform.h has it)
+extern std::atomic<int> g_t5WindowGeneration;   // t5_user32.cpp: counts the app coming back to the foreground
 #endif
 
 #include <glslang/Public/ShaderLang.h>
@@ -607,6 +608,14 @@ static uint32_t s_queueFamily;
 static VkSurfaceKHR s_surface;
 static bool s_hasSwapchainExt;
 static bool s_headless;            // no window (the desktop test harness): frames end without a present
+#ifdef __ANDROID__
+// The window the surface was made for. Android takes the window away when the app goes to the background and
+// gives a new one when it comes back: the old surface then presents nowhere (a black screen after coming back
+// from the recent apps), so the surface and its swap chain are made again for the new window.
+static ANativeWindow *s_surfaceWindow;
+static int s_surfaceGeneration;
+static bool s_surfaceLost;
+#endif
 static VkPipelineCache s_pipeCache;
 static VkPipelineLayout s_pipeLayout;
 static VkDescriptorSetLayout s_setLayoutConst, s_setLayoutTex;
@@ -3198,6 +3207,8 @@ static bool nxVkInitDevice(void)
             si.window = win;
             if (vkCreateAndroidSurfaceKHR(s_instance, &si, nullptr, &s_surface) != VK_SUCCESS)
                 s_surface = VK_NULL_HANDLE;
+            s_surfaceWindow = win;
+            s_surfaceGeneration = g_t5WindowGeneration.load();
         }
         if (!s_surface) {
             VKLOG("no window surface\n");
@@ -4448,6 +4459,40 @@ HRESULT IDirect3DDevice9::Reset(D3DPRESENT_PARAMETERS *pp)
     return D3D_OK;
 }
 
+#ifdef __ANDROID__
+// Whether there is a window to present to now, with the surface made again when Android gave a new one.
+static bool nxVkWindowReady(void)
+{
+    if (s_headless || !s_surface)
+        return s_surface != VK_NULL_HANDLE;
+    ANativeWindow *win = t5gl_NativeWindow();
+    if (!win) {   // in the background
+        s_surfaceLost = true;
+        return false;
+    }
+    const int gen = g_t5WindowGeneration.load();
+    if (win == s_surfaceWindow && gen == s_surfaceGeneration && !s_surfaceLost)
+        return true;
+    vkDeviceWaitIdle(s_dev);
+    if (s_swapchain) {
+        vkDestroySwapchainKHR(s_dev, s_swapchain, nullptr);   // before its surface
+        s_swapchain = VK_NULL_HANDLE;
+    }
+    vkDestroySurfaceKHR(s_instance, s_surface, nullptr);
+    s_surface = VK_NULL_HANDLE;
+    VkAndroidSurfaceCreateInfoKHR si = { VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
+    si.window = win;
+    if (vkCreateAndroidSurfaceKHR(s_instance, &si, nullptr, &s_surface) != VK_SUCCESS)
+        s_surface = VK_NULL_HANDLE;
+    s_surfaceWindow = win;
+    s_surfaceGeneration = gen;
+    s_surfaceLost = false;
+    const bool ok = s_surface && nxVkCreateSwapchain();
+    VKLOG("window surface %s for the new window\n", ok ? "made again" : "could not be made");
+    return ok;
+}
+#endif
+
 static HRESULT nxVkPresent(DWORD flags);
 
 HRESULT IDirect3DDevice9::Present(const RECT *, const RECT *, HWND, const void *) { return nxVkPresent(0); }
@@ -5660,8 +5705,17 @@ static HRESULT nxVkPresent(DWORD flags)
     NxVkFrame &f = nxVkCur();
     bool presented = false;
     uint32_t image = 0;
-    if (s_surface && s_swapchain && bb && bb->owner && bb->owner->image) {
+#ifdef __ANDROID__
+    const bool windowReady = nxVkWindowReady();
+#else
+    const bool windowReady = true;
+#endif
+    if (windowReady && s_surface && s_swapchain && bb && bb->owner && bb->owner->image) {
         VkResult r = vkAcquireNextImageKHR(s_dev, s_swapchain, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &image);
+#ifdef __ANDROID__
+        if (r == VK_ERROR_SURFACE_LOST_KHR)
+            s_surfaceLost = true;   // made again at the next present
+#endif
         if (r == VK_ERROR_OUT_OF_DATE_KHR) {
             vkDeviceWaitIdle(s_dev);
             nxVkCreateSwapchain();
@@ -5720,6 +5774,10 @@ static HRESULT nxVkPresent(DWORD flags)
         pi.pSwapchains = &s_swapchain;
         pi.pImageIndices = &image;
         VkResult r = vkQueuePresentKHR(s_queue, &pi);
+#ifdef __ANDROID__
+        if (r == VK_ERROR_SURFACE_LOST_KHR)
+            s_surfaceLost = true;
+#endif
         if (r == VK_ERROR_OUT_OF_DATE_KHR) {
             vkDeviceWaitIdle(s_dev);
             nxVkCreateSwapchain();

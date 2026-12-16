@@ -11,6 +11,9 @@ set(DW_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/DemonWare")
 
 # T5Jool Android: the game is a shared library SDL's activity loads (libmain.so / libmain_mp.so)
 if(ANDROID)
+    # Android 15+ devices can run with 16 KB memory pages (Android 16 and 17 phones among them): a library
+    # linked for 4 KB pages does not load there. Before any target, so libadrenotools' hooks get it too.
+    add_link_options(-Wl,-z,max-page-size=16384)
     function(add_executable name)
         if(name STREQUAL "${BIN_NAME}")
             add_library(${name} SHARED ${ARGN})

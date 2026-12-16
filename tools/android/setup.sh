@@ -70,7 +70,21 @@ NINJA=$SDK/cmake/3.22.1/bin/ninja
 CC=$TC/bin/aarch64-linux-android$API-clang
 CXX=$TC/bin/aarch64-linux-android$API-clang++
 ANDROID_CMAKE=(-G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake"
-               -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX")
+               -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX"
+               -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON)
+# Android 15+ devices can run with 16 KB memory pages: every native library has to be linked for them
+# (-z max-page-size=16384), or the app cannot load it there. Libraries built before this are made again.
+PAGE16K="-Wl,-z,max-page-size=16384"
+page16k() { # page16k <file.so>: true when every LOAD segment is aligned to 16 KB or more
+    local a
+    for a in $("$TC/bin/llvm-readelf" -lW "$1" 2>/dev/null | awk '$1=="LOAD"{print $NF}'); do
+        [ $((a)) -ge 16384 ] || return 1
+    done
+    return 0
+}
+for f in "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libdxvk_d3d9.so" "$PREFIX/lib/liblsfg-vk.so"; do
+    [ -f "$f" ] && ! page16k "$f" && { echo "$(basename "$f"): built for 4 KB pages, building it again"; rm -f "$f"; }
+done
 
 clone() { # clone <url> <tag> <cartella> [opzioni git]
     local url=$1 tag=$2 dir=$3; shift 3
@@ -115,7 +129,8 @@ strip = '$TC/bin/llvm-strip'
 pkg-config = 'pkg-config'
 
 [built-in options]
-cpp_link_args = ['-static-libstdc++']
+c_link_args = ['$PAGE16K']
+cpp_link_args = ['-static-libstdc++', '$PAGE16K']
 
 [properties]
 pkg_config_libdir = '$PREFIX/lib/pkgconfig'

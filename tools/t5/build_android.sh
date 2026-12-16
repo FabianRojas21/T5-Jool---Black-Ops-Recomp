@@ -66,7 +66,28 @@ for f in "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libdxvk_d3d9.so" "$CXX"; do
     [ -e "$f" ] || { echo "Missing $f: run T5Jool 0.8's tools/android/setup.sh first"; exit 1; }
 done
 ANDROID_CMAKE=(-G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake"
-               -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release)
+               -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+               -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON)
+# Android 15+ devices can run with 16 KB memory pages (Android 16 and 17 phones among them): every native
+# library has to be linked for them (-z max-page-size=16384), or the app cannot load it there.
+PAGE16K="-Wl,-z,max-page-size=16384"
+page16k() { # page16k <file.so>: true when every LOAD segment is aligned to 16 KB or more
+    local a
+    for a in $("$TC/bin/llvm-readelf" -lW "$1" 2>/dev/null | awk '$1=="LOAD"{print $NF}'); do
+        [ $((a)) -ge 16384 ] || return 1
+    done
+    return 0
+}
+# SDL2 and DXVK come from tools/android/setup.sh: made again there when they were built for 4 KB pages
+if ! page16k "$PREFIX/lib/libSDL2.so" || ! page16k "$PREFIX/lib/libdxvk_d3d9.so" \
+   || { [ -f "$PREFIX/lib/liblsfg-vk.so" ] && ! page16k "$PREFIX/lib/liblsfg-vk.so"; }; then
+    step "SDL2, DXVK and lsfg-vk again, for 16 KB pages"
+    bash "$ROOT/tools/android/setup.sh"
+fi
+# FFmpeg (below) the same
+for f in "$EXTRA/lib/libavcodec.so" "$EXTRA/lib/libavutil.so" "$EXTRA/lib/libswresample.so"; do
+    [ -f "$f" ] && ! page16k "$f" && rm -f "$EXTRA/lib/libswresample.so"
+done
 
 # ------------------------------------------------------------------------------ FFmpeg (WMA + Bink)
 step "FFmpeg with the WMA and Bink decoders"
@@ -76,6 +97,7 @@ if [ ! -f "$EXTRA/lib/libswresample.so" ]; then
     (cd "$BUILD/ffmpeg-t5" && "$SRC/ffmpeg/configure" --prefix="$EXTRA" --target-os=android --arch=aarch64 --cpu=armv8-a \
         --enable-cross-compile --cc="$CC" --cxx="$CXX" --ar="$TC/bin/llvm-ar" --nm="$TC/bin/llvm-nm" \
         --ranlib="$TC/bin/llvm-ranlib" --strip="$TC/bin/llvm-strip" --enable-pic --enable-shared --disable-static \
+        --extra-ldflags="$PAGE16K" \
         --disable-programs --disable-doc --disable-everything \
         --enable-decoder=wmav1,wmav2,wmapro,bink,binkaudio_dct,binkaudio_rdft \
         --disable-avformat --disable-avdevice --disable-avfilter --disable-swscale --enable-swresample \
@@ -128,8 +150,8 @@ done
 # ---------------------------------------------------------------------------------- zone converter
 step "Zone converter"
 mkdir -p "$OUT/tools"
-"$CXX" -O2 -std=c++17 -w -fPIE -pie -static-libstdc++ "$ROOT/tools/ffconv/convert.cpp" -o "$OUT/tools/libt5convert.so" -lz
-"$CXX" -O2 -std=c++17 -w -fPIE -pie -static-libstdc++ -I"$EXTRA/include" "$ROOT/tools/ffconv/kbzpack.cpp" \
+"$CXX" -O2 -std=c++17 -w -fPIE -pie -static-libstdc++ $PAGE16K "$ROOT/tools/ffconv/convert.cpp" -o "$OUT/tools/libt5convert.so" -lz
+"$CXX" -O2 -std=c++17 -w -fPIE -pie -static-libstdc++ $PAGE16K -I"$EXTRA/include" "$ROOT/tools/ffconv/kbzpack.cpp" \
     "$EXTRA/lib/libzstd.a" -o "$OUT/tools/libt5kbzpack.so"
 
 # ------------------------------------------------------------------------------------ jniLibs + APK
@@ -146,6 +168,12 @@ cp -L "$PREFIX/lib/libSDL2.so" "$PREFIX/lib/libdxvk_d3d9.so" "$JNI/"
 [ -f "$PREFIX/lib/liblsfg-vk.so" ] && cp -L "$PREFIX/lib/liblsfg-vk.so" "$JNI/"
 cp -L "$EXTRA/lib/libavcodec.so" "$EXTRA/lib/libavutil.so" "$EXTRA/lib/libswresample.so" "$JNI/"
 ls -la "$JNI"
+BAD=""
+for f in "$JNI"/*.so; do page16k "$f" || BAD="$BAD $(basename "$f")"; done
+if [ -n "$BAD" ]; then
+    echo "Built for 4 KB pages, would not load on Android 16+ devices with 16 KB pages:$BAD"
+    exit 1
+fi
 
 # Gradle 8.9 needs Java 17-22
 if [ -z "${JAVA_HOME:-}" ]; then

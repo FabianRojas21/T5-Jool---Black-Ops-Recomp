@@ -18,6 +18,7 @@
 - **OpenGL ES**: new shaders met in game are compiled on a thread of their own instead of stalling the frame 20-40 ms each (the stutter at the start of a round); their draws wait a moment, as on Vulkan (`T5_GL_ASYNC=0` turns it off)
 
 ### Fixes
+- **Android 16 and 17 phones with 16 KB memory pages**: every native library is linked for 16 KB pages, so the game loads on them
 - **Black screen after the recent apps (native Vulkan)**: coming back to the game makes the window surface again
 - **Black screen after Home**: pressing Play while the previous game was still running in the background closes it first
 - **Split-screen**: the lower player's view no longer zooms when the upper player aims

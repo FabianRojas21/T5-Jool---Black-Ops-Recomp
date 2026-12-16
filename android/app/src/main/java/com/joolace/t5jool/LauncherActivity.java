@@ -87,6 +87,12 @@ public class LauncherActivity extends Activity {
                 c.fontScale = 1.0f;
                 changed = true;
             }
+            // Bold text (Android 12+ accessibility) widens every label the same way
+            if (android.os.Build.VERSION.SDK_INT >= 31 && c.fontWeightAdjustment != 0
+                    && c.fontWeightAdjustment != android.content.res.Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED) {
+                c.fontWeightAdjustment = 0;
+                changed = true;
+            }
             final int shortPx = Math.min(dm.widthPixels, dm.heightPixels);
             final int minDp = 360;
             if (c.densityDpi > 0 && shortPx > 0 && shortPx * 160 / c.densityDpi < minDp) {

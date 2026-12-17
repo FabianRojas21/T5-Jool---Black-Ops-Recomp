@@ -1411,6 +1411,7 @@ void T5_Pluto_BotConnect(int clientNum)
 // The bot the Jool Menu adds (Zombies > Add bot): the engine plays it each server frame, no script needed.
 // It follows the host along the map's path nodes, shoots the nearest zombie it can see, reloads, knifes
 // zombies that reach it, switches to a weapon with ammo, and revives players who are down.
+extern int g_t5FireTrace[64];
 namespace {
 const unsigned kBtnFire = 1u << 0, kBtnMelee = 1u << 2, kBtnUse = 1u << 3, kBtnReload = 1u << 4, kBtnJump = 1u << 10;
 
@@ -1722,10 +1723,11 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
     if (nb.fireSince && clip == nb.fireClip && now - nb.fireSince > 1000 && now >= nb.reportAt) {
         nb.reportAt = now + 5000;
         Com_Printf(15, "[t5] zombies bot %d: fire gives no shot: weapon %d ps.weapon %d state %d time %d delay %d pm_type %d "
-                   "pm_flags %x eFlags %x eFlags2 %x otherFlags %x weapFlags %x fire button %u lastStand %d ground %d\n",
+                   "pm_flags %x eFlags %x eFlags2 %x otherFlags %x weapFlags %x fire button %u lastStand %d ground %d trace %d\n",
                    clientNum, weapon, (int)ps->weapon, ps->weaponstate, ps->weaponTime, ps->weaponDelay, ps->pm_type,
                    ps->pm_flags, ps->eFlags, ps->eFlags2, ps->otherFlags, ps->weapFlags,
-                   weapon > 0 ? PM_GetWeaponFireButton((unsigned)weapon) : 0u, client->lastStand, ps->groundEntityNum);
+                   weapon > 0 ? PM_GetWeaponFireButton((unsigned)weapon) : 0u, client->lastStand, ps->groundEntityNum,
+                   g_t5FireTrace[clientNum]);
     }
     if (clip != nb.fireClip)
         nb.fireSince = 0;

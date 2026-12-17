@@ -1320,6 +1320,9 @@ static void PM_Weapon_CheckForLowReady(pmove_t *pm)
 }
 #endif
 
+int g_t5FireTrace[64];   // T5Jool: see PM_Weapon
+int g_t5FireTraceSink;
+
 void __cdecl PM_Weapon(pmove_t *pm, pml_t *pml)
 {
     const char *v2; // eax
@@ -1333,6 +1336,9 @@ void __cdecl PM_Weapon(pmove_t *pm, pml_t *pml)
     if ( !pm->ps && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\bgame\\bg_weapons.cpp", 5280, 0, "%s", "ps") )
         __debugbreak();
     weapDef = BG_GetWeaponDef(ps->weapon);
+    // T5Jool: how far a held fire button gets in here, per client (the Zombies bots' report reads it)
+    int *const t5Trace = (pm->cmd.button_bits.testBit(0) && ps->clientNum < 64) ? &g_t5FireTrace[ps->clientNum] : &g_t5FireTraceSink;
+    *t5Trace = 1;
     if ( !ps->bRunLeftGun || weapDef->bDualWield )
     {
         if ( ps->weaponstate != 21
@@ -1354,10 +1360,13 @@ void __cdecl PM_Weapon(pmove_t *pm, pml_t *pml)
         {
             if ( (ps->eFlags2 & 0x10000000) == 0 )
                 ps->weapon = 0;
+            *t5Trace = 2;
             return;
         }
+        *t5Trace = 3;
         if ( !CG_IsShowingZombieMap() && (ps->pm_flags & 0x400) == 0 && (ps->eFlags & 0x300) == 0 )
         {
+            *t5Trace = 4;
             if ( ps->waterlevel >= 3 )
             {
                 if ( player_disableWeaponsInWater->current.enabled )
@@ -1458,6 +1467,7 @@ void __cdecl PM_Weapon(pmove_t *pm, pml_t *pml)
                     {
                         __debugbreak();
                     }
+                    *t5Trace = 5;
                     CheckStackedFire(pm);
                     if ( ps->bRunLeftGun )
                     {
@@ -1480,8 +1490,10 @@ LABEL_106:
                         }
                         else if ( ps->weapon )
                         {
+                            *t5Trace = 6;
                             if ( PM_Weapon_ShouldBeFiring(pm, delayedActiona, 0) )
                             {
+                                *t5Trace = 7;
                                 #ifdef KISAK_SP
                                 if (PM_Weapon_FireDisabled_SP(pm))
                                     return;
@@ -1495,6 +1507,7 @@ LABEL_106:
                                     && ps->weaponstate != 35 )
 #endif
                                 {
+                                    *t5Trace = 100;
                                     PM_Weapon_FireWeapon(pm, delayedActiona);
                                     if ( (ps->weaponTime < 0 || ps->weaponDelay < 0)
                                         && !Assert_MyHandler(

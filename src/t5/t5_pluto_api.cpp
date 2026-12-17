@@ -1784,6 +1784,30 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
             bestCost = cost;
         }
     }
+    static int s_scanLogAt;
+    if (best < 0 && svs.time >= s_scanLogAt) {
+        s_scanLogAt = svs.time + 15000;
+        int wall = 0, perk = 0, box = 0;
+        for (int i = com_maxclients->current.integer; i < level.num_entities; ++i) {
+            const gentity_s *e = &g_entities[i];
+            if (!e->r.inuse || !e->targetname)
+                continue;
+            const char *tn = EntString(e->targetname);
+            wall += !strcmp(tn, "weapon_upgrade");
+            perk += !strcmp(tn, "zombie_vending");
+            box += !strcmp(tn, "treasure_chest_use");
+        }
+        int firstCost = -1;
+        std::string firstWeap = "-";
+        for (int i = com_maxclients->current.integer; i < level.num_entities; ++i)
+            if (g_entities[i].r.inuse && g_entities[i].targetname && !strcmp(EntString(g_entities[i].targetname), "weapon_upgrade")) {
+                EntFieldValue(i, "zombie_cost", &firstCost, nullptr);
+                EntFieldValue(i, "zombie_weapon_upgrade", nullptr, &firstWeap);
+                break;
+            }
+        Com_Printf(15, "[t5] zombies bot %d: nothing to buy: %d points, map has %d wall weapons (first: %s for %d), %d perks, %d boxes\n",
+                   clientNum, score, wall, firstWeap.c_str(), firstCost, perk, box);
+    }
     if (best >= 0 && best != nb.buyEnt) {
         nb.buyEnt = best;
         nb.buyKind = bestKind;
@@ -1846,8 +1870,28 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
         nb.targetDist = Dist3D(eye, aimPoint);
     }
 
-    // round 1: knife only (the classic start: the points go further and the ammo stays)
-    const bool knifeOnly = ZombiesRound() == 1;
+    // round 1: knife only (the classic start: the points go further and the ammo stays); with every gun empty,
+    // the knife too
+    const int round = ZombiesRound();
+    bool anyAmmo = false;
+    {
+        const int count = (int)BG_GetNumWeapons();
+        for (int i = 1; i < count && !anyAmmo; ++i)
+            if (BG_PlayerHasWeapon(ps, (unsigned)i) && BG_WeaponAmmo(ps, (unsigned)i) > 0) {
+                const WeaponDef *d = BG_GetWeaponDef((unsigned)i);
+                anyAmmo = d && d->inventoryType == WEAPINVENTORY_PRIMARY;
+            }
+    }
+    const bool knifeOnly = round == 1 || !anyAmmo;
+    // what it is up to, every 4 s for the first 10 minutes
+    static int s_infoAt[64], s_infoLines[64];
+    if (now >= s_infoAt[clientNum] && s_infoLines[clientNum] < 150) {
+        s_infoAt[clientNum] = now + 4000;
+        ++s_infoLines[clientNum];
+        Com_Printf(15, "[t5] zombies bot %d: round %d, %d points, %s, %s, buying %d\n", clientNum, round,
+                   client->sess.cs.score.score, anyAmmo ? "has ammo" : "no ammo", knifeOnly ? "knife only" : "shooting",
+                   nb.buyEnt);
+    }
 
     // --- where to go
     float goal[3];
@@ -1901,7 +1945,7 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
                 break;
             }
         // no zombie within 400 units (250 when its guns are nearly empty: then the buy is the fight)
-        const float calmRadius = AllGunsLow(ps) ? 250.0f : 400.0f;
+        const float calmRadius = !anyAmmo ? 0.0f : AllGunsLow(ps) ? 250.0f : 400.0f;
         bool nearZombie = false;
         for (int i = 0; i < level.num_entities && !nearZombie; ++i)
             if (IsZombie(&g_entities[i]) && Dist3D(ps->origin, g_entities[i].r.currentOrigin) < calmRadius)
@@ -1916,7 +1960,7 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
             EntCenter(be, c);
             if (!be->r.inuse || !hostFound || Dist3D(hostO, c) > 1100.0f) {
                 nb.buyEnt = -1;                            // gone, or the player left
-            } else if (!haveGoal && !nearZombie) {
+            } else if (!haveGoal && (!nearZombie || !anyAmmo)) {
                 const int score = client->sess.cs.score.score;
                 if (InsideBox(be, ps->origin, 12.0f)) {
                     buying = true;

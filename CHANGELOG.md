@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Zombies
-- **T5Jool's own Zombies bots.** Jool Menu > Zombies > **Bots** sets how many bots play with you (up to three, saved); **Restart the map with them** starts the map again with them. No script mod is needed: T5Jool adds them when the map starts and plays them itself. They follow you along the map's paths and get themselves unstuck, shoot the nearest zombie they can see (turning to aim like a player, not instantly), reload, knife zombies that reach them, switch to a weapon that has ammo, and revive players who are down. Bots added by a bots script are played the same way. First version: they don't buy weapons or perks or open doors yet.
+- **T5Jool's own Zombies bots.** Jool Menu > Zombies > **Bots** sets how many bots play with you (up to three, saved); **Restart the map with them** starts the map again with them. No script mod is needed: T5Jool adds them when the map starts and plays them itself. They follow you along the map's paths and get themselves unstuck, shoot the nearest zombie they can see (turning to aim like a player, not instantly), reload, knife zombies that reach them, switch to a weapon that has ammo, and revive players who are down. Bots added by a bots script are played the same way. With their own points they buy wall weapons (while they only have pistols or one gun), perks (Juggernog first) and from the Mystery Box (with points to spare), near you and when no zombie is close. They don't open doors: that stays your call.
 
 ### Fixes
 - **Bots press the right buttons.** The game counts its button bits from the top of each word; T5Jool's bot code counted them from the bottom, so a bot "firing" pressed some other button. This is why bots driven by a bots script never fired, knifed or reloaded either.

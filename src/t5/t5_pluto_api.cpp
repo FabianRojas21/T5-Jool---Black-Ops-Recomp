@@ -117,6 +117,12 @@ struct NativeBot {
     int fireSince = 0;           // first fire press without a shot since, for the weapon report
     int fireClip = -1;
     int reportAt = 0;
+    // buying (wall weapons, perks, the box)
+    int buyEnt = -1, buyKind = 0, buyCost = 0;
+    int buyStart = 0, buyScore = 0, boxTakeUntil = 0;
+    int nextBuyScan = 0;
+    std::map<int, int> buyTriedUntil;   // trigger -> no new try before this time
+    std::set<std::string> perks;        // perks it bought
     float targetDist = 0.0f, aimErr = 0.0f;
 };
 NativeBot s_native[64];
@@ -1571,6 +1577,176 @@ bool NextWaypoint(NativeBot &nb, int self, const float *origin, const float *eye
     return false;
 }
 
+// ---- buying: the map's own trigger_use entities and their script fields
+enum { BUY_WALL = 1, BUY_PERK, BUY_BOX };
+
+// A script field of an entity (a map key such as zombie_cost, or one the scripts set): int or string
+bool EntFieldValue(int entnum, const char *name, int *asInt, std::string *asStr)
+{
+    const unsigned field = Canonical(name);
+    if (!field)
+        return false;
+    const unsigned obj = Scr_GetEntityId(kInst, entnum, 0, 0);
+    const unsigned id = obj ? FindVariable(kInst, obj, field) : 0;
+    if (!id)
+        return false;
+    VariableValue v = Scr_EvalVariable(kInst, id);
+    bool ok = false;
+    if (v.type == VAR_INTEGER) {
+        if (asInt) *asInt = v.u.intValue;
+        if (asStr) *asStr = std::to_string(v.u.intValue);
+        ok = true;
+    } else if (v.type == VAR_FLOAT) {
+        if (asInt) *asInt = (int)v.u.floatValue;
+        ok = true;
+    } else if (v.type == VAR_STRING) {
+        const char *t = SL_ConvertToString(v.u.stringValue, kInst);
+        if (asStr) *asStr = t ? t : "";
+        if (asInt) *asInt = t ? atoi(t) : 0;
+        ok = true;
+        SL_RemoveRefToString(kInst, v.u.stringValue);
+    }
+    return ok;
+}
+
+const char *EntString(unsigned short str)
+{
+    return str ? SL_ConvertToString(str, kInst) : "";
+}
+
+void EntCenter(const gentity_s *e, float *c)
+{
+    for (int k = 0; k < 3; ++k)
+        c[k] = (e->r.absmin[k] + e->r.absmax[k]) * 0.5f;
+}
+
+bool InsideBox(const gentity_s *e, const float *p, float pad)
+{
+    return p[0] >= e->r.absmin[0] - pad && p[0] <= e->r.absmax[0] + pad && p[1] >= e->r.absmin[1] - pad
+        && p[1] <= e->r.absmax[1] + pad && p[2] >= e->r.absmin[2] - 72.0f && p[2] <= e->r.absmax[2] + pad;
+}
+
+// What the perks cost in the stock maps (the scripts set it in code, not on the machine)
+int PerkCost(const std::string &perk)
+{
+    if (perk == "specialty_armorvest") return 2500;
+    if (perk == "specialty_fastreload") return 3000;
+    if (perk == "specialty_rof") return 2000;
+    if (perk == "specialty_quickrevive") return 1500;
+    if (perk == "specialty_longersprint") return 2000;
+    if (perk == "specialty_flakjacket") return 2000;
+    if (perk == "specialty_deadshot") return 1500;
+    if (perk == "specialty_additionalprimaryweapon") return 4000;
+    return 0;
+}
+
+int PerkRank(const std::string &perk)
+{
+    if (perk == "specialty_armorvest") return 50;     // Juggernog first
+    if (perk == "specialty_quickrevive") return 40;
+    if (perk == "specialty_fastreload") return 35;
+    if (perk == "specialty_rof") return 30;
+    return 10;
+}
+
+// Number of primary weapons it holds, and whether one is better than a pistol
+int PrimaryCount(const playerState_s *ps, bool *nonPistol)
+{
+    int n = 0;
+    *nonPistol = false;
+    const int count = (int)BG_GetNumWeapons();
+    for (int i = 1; i < count; ++i) {
+        if (!BG_PlayerHasWeapon(ps, (unsigned)i))
+            continue;
+        const WeaponDef *d = BG_GetWeaponDef((unsigned)i);
+        if (!d || d->inventoryType != WEAPINVENTORY_PRIMARY)
+            continue;
+        ++n;
+        if (d->weapClass != WEAPCLASS_PISTOL)
+            *nonPistol = true;
+    }
+    return n;
+}
+
+// Something worth buying with its points, near the player: wall weapon (while it has only pistols or one gun),
+// perks (Juggernog first), the box (with points to spare). Picks the best affordable, then the nearest.
+void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const float *hostOrigin)
+{
+    const playerState_s *ps = &client->ps;
+    const int score = client->sess.cs.score.score;
+    bool nonPistol = false;
+    const int primaries = PrimaryCount(ps, &nonPistol);
+    int best = -1, bestKind = 0, bestCost = 0;
+    float bestValue = -1e9f;
+    for (int i = com_maxclients->current.integer; i < level.num_entities; ++i) {
+        const gentity_s *e = &g_entities[i];
+        if (!e->r.inuse || !e->targetname || !e->r.linked)
+            continue;
+        const char *tn = EntString(e->targetname);
+        int kind = 0;
+        if (!strcmp(tn, "weapon_upgrade")) kind = BUY_WALL;
+        else if (!strcmp(tn, "zombie_vending")) kind = BUY_PERK;
+        else if (!strcmp(tn, "treasure_chest_use")) kind = BUY_BOX;
+        else continue;
+        auto tried = nb.buyTriedUntil.find(i);
+        if (tried != nb.buyTriedUntil.end() && svs.time < tried->second)
+            continue;
+        float c[3];
+        EntCenter(e, c);
+        const float dBot = Dist3D(ps->origin, c), dHost = Dist3D(hostOrigin, c);
+        if (dBot > 1400.0f || dHost > 900.0f)
+            continue;
+        int cost = 0;
+        float value = 0.0f;
+        if (kind == BUY_WALL) {
+            std::string weap;
+            if (!EntFieldValue(i, "zombie_weapon_upgrade", nullptr, &weap) || weap.empty())
+                continue;
+            const int w = BG_FindWeaponIndexForName(weap.c_str());
+            if (w <= 0 || BG_PlayerHasWeapon(ps, (unsigned)w))
+                continue;
+            if (nonPistol && primaries >= 2)
+                continue;                                  // it has its guns: no wall buys
+            EntFieldValue(i, "zombie_cost", &cost, nullptr);
+            value = 100.0f + (float)cost * 0.02f;          // the dearer wall gun is the better one
+        } else if (kind == BUY_PERK) {
+            const std::string perk = EntString(e->script_noteworthy);
+            cost = PerkCost(perk);
+            if (!cost || nb.perks.count(perk))
+                continue;
+            if (!nonPistol)
+                continue;                                  // a gun first
+            value = 60.0f + (float)PerkRank(perk);
+        } else {
+            cost = 950;
+            int fieldCost = 0;
+            if (EntFieldValue(i, "zombie_cost", &fieldCost, nullptr) && fieldCost > 0)
+                cost = fieldCost;
+            if (score < cost + 1000)
+                continue;                                  // keeps points for the rest
+            value = 40.0f;
+        }
+        if (cost <= 0 || score < cost)
+            continue;
+        value -= dBot * 0.02f;
+        if (value > bestValue) {
+            bestValue = value;
+            best = i;
+            bestKind = kind;
+            bestCost = cost;
+        }
+    }
+    if (best >= 0 && best != nb.buyEnt) {
+        nb.buyEnt = best;
+        nb.buyKind = bestKind;
+        nb.buyCost = bestCost;
+        nb.buyStart = 0;
+        Com_Printf(15, "[t5] zombies bot %d: going to buy %s (%s, %d points of %d)\n", clientNum,
+                   bestKind == BUY_WALL ? "a wall weapon" : bestKind == BUY_PERK ? "a perk" : "from the box",
+                   EntString(g_entities[best].targetname), bestCost, score);
+    }
+}
+
 void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
 {
     NativeBot &nb = s_native[clientNum];
@@ -1624,7 +1800,8 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
 
     // --- where to go
     float goal[3];
-    bool haveGoal = false, reviving = false;
+    bool haveGoal = false, reviving = false, buying = false;
+    float buyLook[3] = {};
     nb.doing = nb.target >= 0 ? "fighting" : "idle";
     bool zombieClose = false;
     for (int i = 0; i < level.num_entities && !zombieClose; ++i)
@@ -1647,8 +1824,69 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
             }
         }
         if (haveGoal) nb.doing = reviving ? "reviving" : "going to revive";
+        // a purchase near the player, when no zombie is close (stops if the player walks away)
+        float hostO[3] = {};
+        bool hostFound = false;
+        for (int i = 0; i < com_maxclients->current.integer; ++i)
+            if (i != clientNum && IsPlayingPlayer(i) && !svs.clients[i].bIsTestClient) {
+                const float *o = g_entities[i].client->ps.origin;
+                hostO[0] = o[0]; hostO[1] = o[1]; hostO[2] = o[2];
+                hostFound = true;
+                break;
+            }
+        bool nearZombie = false;
+        for (int i = 0; i < level.num_entities && !nearZombie; ++i)
+            if (IsZombie(&g_entities[i]) && Dist3D(ps->origin, g_entities[i].r.currentOrigin) < 400.0f)
+                nearZombie = true;
+        if (!haveGoal && hostFound && !nearZombie && now >= nb.nextBuyScan && nb.buyEnt < 0) {
+            nb.nextBuyScan = now + 1500;
+            PickPurchase(nb, clientNum, client, hostO);
+        }
+        if (nb.buyEnt >= 0) {
+            const gentity_s *be = &g_entities[nb.buyEnt];
+            float c[3];
+            EntCenter(be, c);
+            if (!be->r.inuse || !hostFound || Dist3D(hostO, c) > 1100.0f) {
+                nb.buyEnt = -1;                            // gone, or the player left
+            } else if (!haveGoal && !nearZombie) {
+                const int score = client->sess.cs.score.score;
+                if (InsideBox(be, ps->origin, 12.0f)) {
+                    buying = true;
+                    buyLook[0] = c[0]; buyLook[1] = c[1]; buyLook[2] = c[2];
+                    nb.doing = "buying";
+                    if (!nb.buyStart) {
+                        nb.buyStart = now;
+                        nb.buyScore = score;
+                    }
+                    if (score < nb.buyScore) {             // paid
+                        Com_Printf(15, "[t5] zombies bot %d: bought (%d points left)\n", clientNum, score);
+                        if (nb.buyKind == BUY_PERK)
+                            nb.perks.insert(EntString(be->script_noteworthy));
+                        nb.buyTriedUntil[nb.buyEnt] = now + (nb.buyKind == BUY_BOX ? 20000 : 60000);
+                        if (nb.buyKind == BUY_BOX) {
+                            nb.boxTakeUntil = now + 9000;  // the weapon comes up after a few seconds: take it
+                            nb.buyScore = score;
+                            nb.buyStart = now;
+                        } else {
+                            nb.buyEnt = -1;
+                        }
+                    } else if (nb.boxTakeUntil && now > nb.boxTakeUntil) {
+                        nb.boxTakeUntil = 0;
+                        nb.buyEnt = -1;
+                    } else if (!nb.boxTakeUntil && now - nb.buyStart > 3000) {
+                        // nothing happened (no power, not for sale now, already has it): leave it a while
+                        nb.buyTriedUntil[nb.buyEnt] = now + 60000;
+                        nb.buyEnt = -1;
+                    }
+                } else {
+                    goal[0] = c[0]; goal[1] = c[1]; goal[2] = be->r.absmin[2];   // the floor under the trigger
+                    haveGoal = true;
+                    nb.doing = "going to buy";
+                }
+            }
+        }
         // else the host (or the first other player)
-        if (!haveGoal) {
+        if (!haveGoal && !buying) {
             for (int i = 0; i < com_maxclients->current.integer; ++i) {
                 if (i == clientNum || !IsPlayingPlayer(i) || svs.clients[i].bIsTestClient)
                     continue;
@@ -1668,7 +1906,7 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
     // --- movement
     float moveDir[2] = { 0.0f, 0.0f };
     bool moving = false;
-    if (!down && !reviving) {
+    if (!down && !reviving && !buying) {
         float wp[3];
         if (haveGoal && NextWaypoint(nb, clientNum, ps->origin, eye, goal, wp)) {
             moveDir[0] = wp[0] - ps->origin[0];
@@ -1699,6 +1937,10 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
         vectoangles(dir, ang);
         TurnToward(nb, AngleNormalize180(ang[0]), ang[1], dt);
         nb.aimErr = std::max(std::fabs(AngleNormalize180(ang[0] - nb.aim[0])), std::fabs(AngleNormalize180(ang[1] - nb.aim[1])));
+    } else if (buying) {
+        float dir[3] = { buyLook[0] - eye[0], buyLook[1] - eye[1], buyLook[2] - eye[2] }, ang[3];
+        vectoangles(dir, ang);
+        TurnToward(nb, AngleNormalize180(ang[0]), ang[1], dt);
     } else if (moving && (moveDir[0] != 0.0f || moveDir[1] != 0.0f)) {
         const float yaw = std::atan2(moveDir[1], moveDir[0]) * 57.29578f;
         TurnToward(nb, 0.0f, yaw, dt);
@@ -1738,6 +1980,11 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
     const int reserve = weapon > 0 ? BG_WeaponAmmo(ps, (unsigned)weapon) - clip : 0;
     if (reviving) {
         cmd->button_bits.array[0] |= kBtnUse;
+    } else if (buying) {
+        // a press, not a hold: the triggers answer to the use press (a hold would only revive)
+        const bool boxWait = nb.boxTakeUntil && now < nb.boxTakeUntil - 5000;   // the box is still spinning
+        if (!boxWait && (nb.frame % 6) == 0)
+            cmd->button_bits.array[0] |= kBtnUse;
     } else if (nb.target >= 0) {
         if (nb.targetDist < 64.0f && now >= nb.meleeAt) {
             cmd->button_bits.array[0] |= kBtnMelee;

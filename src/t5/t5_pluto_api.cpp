@@ -161,14 +161,16 @@ void SetBits(unsigned *b, const Input &in, bool on)
 {
     auto set = [&](int bit) {
         if (bit < 0) return;
-        if (on) b[bit >> 5] |= 1u << (bit & 31); else b[bit >> 5] &= ~(1u << (bit & 31));
+        // usercmd button bits count from the top bit of each word (bitarray::setBit: 0x80000000 >> pos);
+        // 1u << pos pressed other buttons, so a script bot's "fire" never fired
+        if (on) b[bit >> 5] |= 0x80000000u >> (bit & 31); else b[bit >> 5] &= ~(0x80000000u >> (bit & 31));
     };
     if (in.bit == -2) {
         b[0] = b[1] = on ? ~0u : 0u;
         return;
     }
     if (in.bit == -1) {                       // stand: up from crouch and prone
-        b[0] &= ~((1u << 8) | (1u << 9));
+        b[0] &= ~((0x80000000u >> 8) | (0x80000000u >> 9));
         return;
     }
     for (int i = 0; i < (in.count ? in.count : 1); ++i)
@@ -1413,7 +1415,9 @@ void T5_Pluto_BotConnect(int clientNum)
 // zombies that reach it, switches to a weapon with ammo, and revives players who are down.
 extern int g_t5FireTrace[64];
 namespace {
-const unsigned kBtnFire = 1u << 0, kBtnMelee = 1u << 2, kBtnUse = 1u << 3, kBtnReload = 1u << 4, kBtnJump = 1u << 10;
+// usercmd button bits, counted from the top bit of the word as bitarray::setBit does
+const unsigned kBtnFire = 0x80000000u >> 0, kBtnMelee = 0x80000000u >> 2, kBtnUse = 0x80000000u >> 3,
+               kBtnReload = 0x80000000u >> 4, kBtnJump = 0x80000000u >> 10;
 
 float Dist2D(const float *a, const float *b)
 {
@@ -1939,9 +1943,9 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     if (!(b.overrides & OV_AIM_FREEZE))
         for (int i = 0; i < 3; ++i)
             b.lastAngles[i] = client->ps.viewangles[i];
-    if (cmd->button_bits.array[0] & 1u)
+    if (cmd->button_bits.testBit(0))
         ++s_botFireCmds[clientNum];
-    if (cmd->button_bits.array[0] & 4u)
+    if (cmd->button_bits.testBit(2))
         ++s_botMeleeCmds[clientNum];
     // what the script makes the bot do: every 2 s for its first 2 minutes, to debug bot scripts
     static int s_nextLog[64], s_logs[64];

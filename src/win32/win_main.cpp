@@ -1022,7 +1022,10 @@ static void Win_ApplyPlayerName(char *cmdline, size_t size)
 }
 #endif
 
-char sys_cmdline[1024];
+// T5Jool: 16 KB (was 1024). The Android launcher passes every setting on the command line, and with a mod
+// and a long player name it passed 1024 characters: the end was cut, so "+devmap zombie_cheese" became
+// "zombie_chee" and the map was not found.
+char sys_cmdline[16384];
 char g_open_automate_benchmark[260];
 int __stdcall WinMain(HINSTANCE__ *hInstance, HINSTANCE__ *hPrevInstance, char *lpCmdLine, int nCmdShow)
 {
@@ -1073,14 +1076,16 @@ int __stdcall WinMain(HINSTANCE__ *hInstance, HINSTANCE__ *hPrevInstance, char *
             InitTiming();
             Sys_FindInfo();
             g_wv.hInstance = hInstance;
-            I_strncpyz(sys_cmdline, lpCmdLine, 1024);
+            I_strncpyz(sys_cmdline, lpCmdLine, sizeof(sys_cmdline));
+            if ( strlen(lpCmdLine) >= sizeof(sys_cmdline) )
+                printf("T5Jool: command line longer than %d characters, the end is cut\n", (int)sizeof(sys_cmdline) - 1);
 #if !defined(KISAK_NX) || defined(T5_POSIX)
             Win_ApplyPlayerName(sys_cmdline, sizeof(sys_cmdline));
 #endif
             if ( g_open_automate_benchmark[0] )
             {
-                I_strncat(sys_cmdline, 1024, " +set r_open_automate 1 +set com_introPlayed 1 +set ui_autoContinue 1 +devmap ");
-                I_strncat(sys_cmdline, 1024, g_open_automate_benchmark);
+                I_strncat(sys_cmdline, sizeof(sys_cmdline), " +set r_open_automate 1 +set com_introPlayed 1 +set ui_autoContinue 1 +devmap ");
+                I_strncat(sys_cmdline, sizeof(sys_cmdline), g_open_automate_benchmark);
             }
             Win_RegisterClass();
             SetErrorMode(1u);

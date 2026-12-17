@@ -2101,6 +2101,12 @@ void __cdecl RuntimeError(
                 Scr_IgnoreLeaks(inst);
             Monkey_Error(0);
 #endif
+            // T5Jool: no source table (scripts loaded without developer, as a mod's client scripts are): the
+            // lookup below read past it and crashed (0.23, a client script error in a mod). The error alone.
+            if (gScrParserPub[inst].sourceBufferLookupLen <= 0 || !gScrParserPub[inst].sourceBufferLookup)
+                Com_Error((errorParm_t)(gScrVmPub[inst].terminal_error + 4), "\x15%s script runtime error\n%s%s%s",
+                          inst == SCRIPTINSTANCE_CLIENT ? "client" : "server", msg ? msg : "", dialogMessage ? "\n" : "",
+                          dialogMessage ? dialogMessage : "");
             bufferIndex = Scr_GetSourceBuffer(inst, codePos - 1);
             sourcePos = Scr_GetPrevSourcePos(inst, codePos - 1, index);
             lineNum = Scr_GetLineInfo(gScrParserPub[inst].sourceBufferLookup[bufferIndex].sourceBuf, sourcePos, &col, line);

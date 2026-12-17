@@ -1777,50 +1777,23 @@ int T5_ZmBot_Count()
     return c;
 }
 
-// How many bots play: Jool Menu > Zombies > Bots (t5_zmBots, saved). They join at the start of the map, before
-// the zombies scripts spawn the players: getnumexpectedplayers counts them, so the game waits for them and spawns
-// them as co-op players. A bot can't join a game already going: the scripts only spawn players at the start
-// (0.24 tests: a bot spawned later had no model or animations and crashed the game).
-int T5_ZmBot_Wanted()
+// Jool Menu > Zombies > Bot brain (t5_zmBotBrain, saved, on by default). The bots themselves come from a bots
+// script (it adds them and the game's scripts spawn them): a bot the engine added itself was never spawned
+// by the Zombies scripts (no model, no animations, the game waiting for it), so that is left to the script.
+bool T5_ZmBot_BrainOn()
 {
-    static const dvar_s *bots;
-    if (!bots)
-        bots = _Dvar_RegisterInt("t5_zmBots", 0, 0, 3, 1u, "Zombies bots that play with you, from the start of the map");
-    int n = bots->current.integer;
-    if (n > com_maxclients->current.integer - 1)
-        n = com_maxclients->current.integer - 1;
-    return n < 0 ? 0 : n;
+    static const dvar_s *brain;
+    if (!brain)
+        brain = _Dvar_RegisterBool("t5_zmBotBrain", true, 1u, "T5Jool plays the Zombies bots (move, aim, shoot, revive)");
+    return brain->current.enabled;
 }
 
-// The first seconds of the map, while the game waits for its players (level.time does not start at 0)
-static bool ZmBotJoinWindow()
-{
-    return level.time - level.startTime < 10000;
-}
-
-// What getnumexpectedplayers adds for the bots: the wanted ones while they can still join, then the ones that
-// did (so a bot that could not join never leaves the game waiting on a black screen)
-int T5_ZmBot_Expected()
-{
-    return ZmBotJoinWindow() ? T5_ZmBot_Wanted() : T5_ZmBot_Count();
-}
+int T5_ZmBot_Wanted() { return 0; }
+int T5_ZmBot_Expected() { return 0; }
 
 void T5_ZmBot_ServerFrame(int respawnFunc)
 {
     (void)respawnFunc;
-    const int wanted = T5_ZmBot_Wanted();
-    int have = T5_ZmBot_Count();
-    // fewer wanted: the last ones leave
-    while (have > wanted && T5_ZmBot_Kick())
-        --have;
-    // more wanted: only in the first seconds of the map
-    static int s_failLogs;
-    if (have < wanted && ZmBotJoinWindow()) {
-        if (T5_ZmBot_Add() >= 0)
-            ++have;
-        else if (s_failLogs++ < 10)
-            Com_Printf(15, "[t5] zombies bot: could not join (%d of %d, level time %d)\n", have, wanted, level.time - level.startTime);
-    }
 }
 
 void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
@@ -1842,8 +1815,15 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
         cmd->offHandIndex = (unsigned short)s_botOffhand[clientNum];
 #endif
     // T5Jool's own bot, unless a script drives it
-    if (s_native[clientNum].on && !b.custom && !b.overrides)
+    // T5Jool's own bot brain: drives every Zombies bot, also those a bots script added and spawned (the script
+    // still brings them into the game; the brain moves, aims, shoots, reloads, knifes and revives)
+    if (T5_ZmBot_BrainOn() && Com_IsZombieMap(Dvar_GetString("mapname")))
+        s_native[clientNum].on = true;
+    if (s_native[clientNum].on) {
         NativeBotCmd(clientNum, cmd, const_cast<gclient_s *>(client));
+        b.custom = false;
+        b.overrides = 0;
+    }
     if (b.custom) {
         cmd->forwardmove = (char)b.forward;
         cmd->rightmove = (char)b.right;

@@ -3505,6 +3505,8 @@ int __cdecl SV_ClientCommand(client_t *cl, msg_t *msg, int fromOldServer)
     }
 }
 
+bool g_t5KeepLoadingBots = false;   // T5Jool: set by T5_ZmBot_LevelInit
+
 gentity_s *__cdecl SV_AddTestClient()
 {
     int LicenseType; // eax
@@ -3545,7 +3547,9 @@ gentity_s *__cdecl SV_AddTestClient()
     drop = svs.clients;
     while (i < com_maxclients->current.integer)
     {
-        if (drop->bIsTestClient && drop->header.state != CS_ACTIVE && drop->header.state >= CS_CONNECTED)
+        // T5Jool: not while the Jool Menu adds several Zombies bots at the map's start (the first is still
+        // loading when the next is added, and this dropped it)
+        if (!g_t5KeepLoadingBots && drop->bIsTestClient && drop->header.state != CS_ACTIVE && drop->header.state >= CS_CONNECTED)
         {
             Com_Printf(15, "TEST client[%d] '%s' removed\n", i, drop->name);
             SV_DropClient(drop, "EXE_PLAYERKICKED", 0, 1);

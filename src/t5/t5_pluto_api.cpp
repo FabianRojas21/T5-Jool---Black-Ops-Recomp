@@ -1814,15 +1814,24 @@ int T5_ZmBot_Wanted()
 }
 int T5_ZmBot_Expected() { return 0; }
 
+// Set when the level's scripts have loaded; the bots join on the first server frame after it. Added at once,
+// they were dropped: the server drops every bot left from the last map right after the scripts load.
+static bool s_zmBotsPending;
+
 void T5_ZmBot_LevelInit()
 {
-    if (!ZmBotZombieMap())
-        return;
+    s_zmBotsPending = ZmBotZombieMap();
+}
+
+static void ZmBotsJoin()
+{
     const int wanted = T5_ZmBot_Wanted();
     int have = 0;
     for (int i = 1; i < com_maxclients->current.integer; ++i)
         if (svs.clients[i].header.state >= CS_CONNECTED && svs.clients[i].bIsTestClient)
             ++have;
+    extern bool g_t5KeepLoadingBots;
+    g_t5KeepLoadingBots = true;   // the bots added before stay while they load
     while (have < wanted) {
         if (T5_ZmBot_Add() < 0) {
             Com_Printf(15, "[t5] zombies bot: could not join (%d of %d)\n", have, wanted);
@@ -1830,6 +1839,7 @@ void T5_ZmBot_LevelInit()
         }
         ++have;
     }
+    g_t5KeepLoadingBots = false;
     while (have > wanted && T5_ZmBot_Kick())
         --have;
 }
@@ -1837,6 +1847,10 @@ void T5_ZmBot_LevelInit()
 void T5_ZmBot_ServerFrame(int respawnFunc)
 {
     (void)respawnFunc;
+    if (s_zmBotsPending) {
+        s_zmBotsPending = false;
+        ZmBotsJoin();
+    }
 }
 
 void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)

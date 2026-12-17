@@ -1436,6 +1436,15 @@ float Dist3D(const float *a, const float *b)
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+// A bullet would get there: the bullets' own trace and mask (the sight mask let it see, and shoot, through the
+// walls that are models), the target itself counts as clear
+bool ClearShot(const float *from, const float *to, int self, int target)
+{
+    trace_t tr;
+    G_LocationalTrace(&tr, from, to, self, 0x280E833, nullptr, nullptr);
+    return tr.fraction >= 0.995f || (target >= 0 && Trace_GetEntityHitId(&tr) == (unsigned)target);
+}
+
 // Nothing solid between the two points (characters don't block it)
 bool ClearLine(const float *from, const float *to, int self, int other)
 {
@@ -1515,7 +1524,7 @@ int FindTarget(int self, const float *eye)
     for (size_t k = 0; k < near.size() && k < 8; ++k) {
         float p[3];
         ZombieAimPoint(&g_entities[near[k].second], p);
-        if (ClearLine(eye, p, self, near[k].second))
+        if (ClearLine(eye, p, self, near[k].second) && ClearShot(eye, p, self, near[k].second))
             return near[k].second;
     }
     return -1;
@@ -2198,7 +2207,7 @@ int T5_ZmBot_Wanted()
 {
     static const dvar_s *bots;
     if (!bots)
-        bots = _Dvar_RegisterInt("t5_zmBots", 0, 0, 3, 0u, "Zombies bots T5Jool adds at the start of a map (not saved: only after Jool Menu > Bots)");
+        bots = _Dvar_RegisterInt("t5_zmBotCount", 0, 0, 3, 0u, "Zombies bots T5Jool adds at the start of a map (not saved: only after Jool Menu > Bots)");
     int n = bots->current.integer;
     if (n > com_maxclients->current.integer - 1)
         n = com_maxclients->current.integer - 1;
@@ -2213,6 +2222,10 @@ static bool s_zmBotsPending;
 void T5_ZmBot_LevelInit()
 {
     s_zmBotsPending = ZmBotZombieMap();
+    // out of Zombies (the main menu, another mode) the count goes back to 0: a new game starts without bots
+    // until they are chosen again in the Jool Menu
+    if (!s_zmBotsPending)
+        Dvar_SetIntByName("t5_zmBotCount", 0);
 }
 
 static void ZmBotsJoin()

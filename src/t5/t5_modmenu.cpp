@@ -445,7 +445,7 @@ void Activate(gentity_s *ent, int id, int dir)
         int n = T5_ZmBot_Wanted() + (change ? (dir < 0 ? -1 : 1) : 1);
         if (n > 3) n = change ? 3 : 0;
         if (n < 0) n = 0;
-        Dvar_SetIntByName("t5_zmBots", n);
+        Dvar_SetIntByName("t5_zmBotCount", n);
         Notice("Bots join when the map starts: Restart the map with them");
         return;
     }

@@ -88,11 +88,13 @@ for fixture in fixtures:
         assert text.index('level.kisak_direct_wait_for_round = ::kisak_direct_wait_for_round;') < text.index('level.kisak_direct_roster_ready = true;')
         assert 'points[index % points.size]' in text
         assert 'self.is_zombie = false;' in text
-        assert text.count('self kisak_direct_set_spawn_points();') == 2
+        assert text.count('self kisak_direct_set_spawn_points();') == 1
         assert 'self.score = 500;' in text
         assert 'self.score_total = self.score;' in text
-        assert 'players[i].score < 1500' not in text and 'players[i].score = 1500;' not in text
-        assert 'player_reduce_points( "died" )' not in text
+        # T5Jool: a bled-out player keeps their points (retail penalty and 1500 minimum).
+        assert 'players[i].score < 1500' in text and 'players[i].score = 1500;' in text
+        assert 'player_reduce_points( "died" )' in text
+        assert 'if ( IsDefined( self.initialized ) && self.initialized )\n        return;' in text
         # The hook sits on every spawned_player notification; it is not limited
         # to first-spawn initialization or to the late-join round-wait thread.
         assert 'self waittill( "spawned_player" );\n        self kisak_direct_set_spawn_points();' in text

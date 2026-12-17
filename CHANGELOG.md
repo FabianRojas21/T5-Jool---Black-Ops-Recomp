@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Zombies
+- **Co-op: bleeding out no longer resets your points to 500.** A player who dies keeps their points on respawn, with the original game's small penalty and 1500-point minimum.
+
 ### Controls
 - **Mouse sensitivity is back** in Settings > Controls > Keyboard and mouse.
 - **Hold to aim with the right mouse button** (same section): on, aiming lasts while the button is held; off, a click toggles it as before.

@@ -53,10 +53,8 @@ inline bool Scr_PatchDirectCoopSource(const char *filename, std::string &source)
                     self freezecontrols( true ); // Initial players wait for the intro.)gsc")
             || !replaceOnce("self waittill( \"spawned_player\" );", R"gsc(self waittill( "spawned_player" );
         self kisak_direct_set_spawn_points();)gsc")
-            || !replaceOnce("self maps\\_zombiemode_score::player_reduce_points( \"died\" );",
-                "self kisak_direct_set_spawn_points();")
-            || !replaceOnce("players[i].score < 1500", "players[i].score < 500")
-            || !replaceOnce("players[i].score = 1500;", "players[i].score = 500;")
+            // T5Jool: a bled-out player keeps their points, as in retail: the
+            // "died" penalty and the 1500 minimum on respawn are left as they are.
             || !replaceOnce("if( players[i].sessionstate == \"spectator\" )", R"gsc(if( players[i].sessionstate == "spectator" &&
                 !( IsDefined( players[i].kisak_direct_waiting_round ) && players[i].kisak_direct_waiting_round ) ))gsc"))
             return false;
@@ -68,14 +66,13 @@ inline bool Scr_PatchDirectCoopSource(const char *filename, std::string &source)
 
 kisak_direct_set_spawn_points()
 {
-    // Each real spawn starts at 500. Retain cumulative earned-score stats
-    // after the first spawn; a respawn resets only the spendable balance.
-    self.score = 500;
-    if ( !IsDefined( self.initialized ) || !self.initialized )
-        self.score_total = self.score;
-    self.old_score = self.score;
+    // The first spawn starts at 500. T5Jool: a respawn after bleeding out
+    // keeps the player's points (it used to reset them to 500 in LAN co-op).
     if ( IsDefined( self.initialized ) && self.initialized )
-        self maps\_zombiemode_score::set_player_score_hud();
+        return;
+    self.score = 500;
+    self.score_total = self.score;
+    self.old_score = self.score;
 }
 
 kisak_direct_wait_for_round()

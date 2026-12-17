@@ -1780,6 +1780,16 @@ int T5_ZmBot_Count()
 // Jool Menu > Zombies > Bot brain (t5_zmBotBrain, saved, on by default). The bots themselves come from a bots
 // script (it adds them and the game's scripts spawn them): a bot the engine added itself was never spawned
 // by the Zombies scripts (no model, no animations, the game waiting for it), so that is left to the script.
+// Zombies map (Campaign/Zombies build only; Multiplayer has no Zombies)
+static bool ZmBotZombieMap()
+{
+#ifdef KISAK_SP
+    return Com_IsZombieMap(Dvar_GetString("mapname"));
+#else
+    return false;
+#endif
+}
+
 bool T5_ZmBot_BrainOn()
 {
     static const dvar_s *brain;
@@ -1806,7 +1816,7 @@ int T5_ZmBot_Expected() { return 0; }
 
 void T5_ZmBot_LevelInit()
 {
-    if (!Com_IsZombieMap(Dvar_GetString("mapname")))
+    if (!ZmBotZombieMap())
         return;
     const int wanted = T5_ZmBot_Wanted();
     int have = 0;
@@ -1850,7 +1860,7 @@ void T5_Pluto_BotCmd(int clientNum, usercmd_s *cmd)
     // T5Jool's own bot, unless a script drives it
     // T5Jool's own bot brain: drives every Zombies bot, also those a bots script added and spawned (the script
     // still brings them into the game; the brain moves, aims, shoots, reloads, knifes and revives)
-    if (T5_ZmBot_BrainOn() && Com_IsZombieMap(Dvar_GetString("mapname")))
+    if (T5_ZmBot_BrainOn() && ZmBotZombieMap())
         s_native[clientNum].on = true;
     if (s_native[clientNum].on) {
         NativeBotCmd(clientNum, cmd, const_cast<gclient_s *>(client));

@@ -1714,13 +1714,19 @@ char __cdecl BG_LoadWeaponVariantDefFile(WeaponFullDef *weapFullDef, const char 
         {
             v6 = &v15[64 * i + 128];
             v9 = &szBuffer[0x4000 * i + 0x8000];
+            // T5Jool: retail passes &pszBuffer and &sourceName as three-entry arrays (base, left, right: its
+            // stack holds pszBuffer, v8, v9 and sourceName, v5, v6 in a row). As separate locals that order is
+            // not kept, and the merge read whatever lay next to them (crash in Info_ValueForKey on a weapon
+            // with attachments, 0.23 Multiplayer).
+            const char *mergeBuffers[3] = { pszBuffer, v8, v9 };
+            const char *mergeNames[3] = { sourceName, v5, (const char *)v6 };
             if ( !ParseConfigStringToStructMerged(
                             (unsigned __int8 *)weapFullDef,
                             weaponDefFields,
                             748,
                             name,
-                            (const char **)&pszBuffer,
-                            (const char **)&sourceName,
+                            mergeBuffers,
+                            mergeNames,
                             &v16[0x4000 * i + 320],
                             43,
                             (int (__cdecl *)(unsigned __int8 *, const char *, const int, const int))BG_ParseWeaponDefSpecificFieldType,

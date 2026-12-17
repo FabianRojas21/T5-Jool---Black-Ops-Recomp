@@ -1314,9 +1314,12 @@ bool __cdecl ParseConfigStringToStructMerged(
     char v19; // [esp+407Ch] [ebp-2018h] BYREF
     cspField_t *pField; // [esp+6080h] [ebp-14h]
     int v21; // [esp+6084h] [ebp-10h]
-    char *dest; // [esp+6088h] [ebp-Ch] BYREF
-    char *v23; // [esp+608Ch] [ebp-8h]
-    char *v24; // [esp+6090h] [ebp-4h]
+    // T5Jool: retail reads these three as one array (indexed from &dest, and &dest given to the merge special cases); as three
+    // separate locals the compiler may place them anywhere, so they are one array here.
+    char *vals[3];
+    char *&dest = vals[0]; // [esp+6088h] [ebp-Ch] BYREF
+    char *&v23 = vals[1]; // [esp+608Ch] [ebp-8h]
+    char *&v24 = vals[2]; // [esp+6090h] [ebp-4h]
 
     dest = &v19;
     v23 = &v17;
@@ -1329,7 +1332,7 @@ bool __cdecl ParseConfigStringToStructMerged(
         for ( i = 0; i < 3; ++i )
         {
             v11 = Info_ValueForKey((char *)pszBuffer[i], (char *)pField->szName);
-            I_strncpyz((&dest)[i], v11, 0x2000);
+            I_strncpyz(vals[i], v11, 0x2000);
         }
         if ( !strcmp(v23, v24) )
         {
@@ -1339,7 +1342,7 @@ bool __cdecl ParseConfigStringToStructMerged(
         {
             if ( strcmp(dest, v23) || !strcmp(dest, v24) )
             {
-                if ( !parseMergeSpecialCase(pField->szName, &dest, dest, 0x2000) )
+                if ( !parseMergeSpecialCase(pField->szName, vals, dest, 0x2000) )
                 {
                     Com_PrintError(
                         1,

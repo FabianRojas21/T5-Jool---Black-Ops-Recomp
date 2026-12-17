@@ -1334,6 +1334,16 @@ bool __cdecl IKImport_TraceBox(
     // 
     PROF_SCOPED("IK Trace");
 
+    // T5Jool: no clip map for this IK system (crash in trace_sphere_vs_env at a small address, Kirin 710,
+    // 0.23): no hit, the foot stays where the animation puts it
+    if ( !ikState->localIkSystem || !ikState->localIkSystem->localClipMap )
+    {
+        tracePos[0] = endPos[0]; tracePos[1] = endPos[1]; tracePos[2] = endPos[2];
+        outNormal[0] = 0.0f; outNormal[1] = 0.0f; outNormal[2] = 1.0f;
+        if ( outTraceFraction )
+            *outTraceFraction = 1.0f;
+        return false;
+    }
     collCache = &ikState->collisionCache;
     context.prims = ikState->collisionCache.proximity_data.prims;
     context.nprims = ikState->collisionCache.proximity_data.nprims;

@@ -1446,7 +1446,7 @@ extern int g_t5FireTrace[64];
 namespace {
 // usercmd button bits, counted from the top bit of the word as bitarray::setBit does
 const unsigned kBtnFire = 0x80000000u >> 0, kBtnMelee = 0x80000000u >> 2, kBtnUse = 0x80000000u >> 3,
-               kBtnReload = 0x80000000u >> 4, kBtnJump = 0x80000000u >> 10;
+               kBtnReload = 0x80000000u >> 4, kBtnJump = 0x80000000u >> 10, kBtnAds = 0x80000000u >> 11;
 
 float Dist2D(const float *a, const float *b)
 {
@@ -2140,6 +2140,13 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
             moveDir[1] = ps->origin[1] - g_entities[nb.target].r.currentOrigin[1];
             moving = true;
         }
+        // shooting a zombie that isn't close: it stands and aims down the sights, as a player does (fired on
+        // the move and from the hip the shots spread so much that it hardly ever hit). It still walks after
+        // the player once they get far.
+        const bool engaging = !knifeOnly && nb.target >= 0 && nb.targetDist > 150.0f && weapon > 0
+            && BG_GetAmmoInClip(ps, (unsigned)weapon) > 0;
+        if (engaging && nb.hostDist < 400.0f)
+            moving = false;
         // stuck: no progress in a second while trying to move -> jump and sidestep, then a new path
         if (now >= nb.checkAt) {
             if (moving && Dist2D(ps->origin, nb.checkPos) < 20.0f && now >= nb.unstickUntil) {
@@ -2213,7 +2220,12 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
         } else if (knifeOnly && !down) {
             // round 1: no shots (down, it can only shoot)
         } else if (clip > 0) {
-            const float allowed = std::atan2(22.0f, nb.targetDist > 1.0f ? nb.targetDist : 1.0f) * 57.29578f + 2.0f;
+            const bool ads = nb.targetDist > 150.0f;
+            if (ads)
+                cmd->button_bits.array[0] |= kBtnAds;
+            // fires once the aim is on the body (tighter down the sights, where the shots go where it looks)
+            const float allowed = std::atan2(ads ? 14.0f : 22.0f, nb.targetDist > 1.0f ? nb.targetDist : 1.0f) * 57.29578f
+                + (ads ? 0.75f : 2.0f);
             if (nb.aimErr < allowed) {
                 const WeaponDef *d = BG_GetWeaponDef((unsigned)weapon);
                 // full auto: hold; the others: press and let go, one shot a press

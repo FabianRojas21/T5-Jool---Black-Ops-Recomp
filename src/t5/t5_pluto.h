@@ -56,6 +56,8 @@ void T5_Pluto_Frame();
 const char *T5_Pluto_FunctionAt(const char *pos);
 // A canonical string (script object field and file names) as text, or 0.
 const char *T5_Pluto_CanonicalName(unsigned int canonical);
+// Keeps the server scripts' canonical field names before the engine frees their strings
+void T5_Pluto_SnapshotCanonicals(int inst);
 
 // The VM, on a builtin call while a script replaced some (replaceBuiltinFunction / Method): the replacement,
 // or the builtin itself.

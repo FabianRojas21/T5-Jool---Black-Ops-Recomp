@@ -558,6 +558,12 @@ void __cdecl Scr_EndLoadScripts(scriptInstance_t inst)
             gScriptHighIndentMark);
     Scr_EndLoadEvaluate(inst);
     //BG_EvalVehicleName();
+#ifdef T5_POSIX
+    {
+        void T5_Pluto_SnapshotCanonicals(int inst);
+        T5_Pluto_SnapshotCanonicals(inst);   // T5Jool: field names for the native bots and the mod API
+    }
+#endif
     SL_ShutdownSystem(inst, 2u);
     if (com_sv_running->current.enabled)
         Scr_InitDebugger(inst);

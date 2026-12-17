@@ -63,6 +63,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 void __cdecl IncInParam(scriptInstance_t inst);
 void T5_Scr_RunReplacement(scriptInstance_t inst, const char *pos, unsigned int selfObj);
@@ -618,14 +619,35 @@ std::string LowerStr(std::string s)
 }
 
 // Fields of script objects (level, structs) are named by canonical string, not by the plain string id.
+// The canonical field names of the server scripts, taken when they finish loading. Right after that the
+// engine frees their strings (SL_ShutdownSystem user 2): the numbers stay in the compiled scripts but
+// canonicalStrings[] then points at whatever string reused the slot, so "round_number" was not found at all.
+std::unordered_map<std::string, unsigned> s_canonByName;
+std::vector<std::string> s_canonNames;   // canonical -> name
+
+std::string LowerName(const char *name)
+{
+    std::string l(name ? name : "");
+    for (char &c : l)
+        c = (char)tolower((unsigned char)c);
+    return l;
+}
+
 unsigned Canonical(const char *name)
 {
+    if (!s_canonByName.empty()) {
+        const auto it = s_canonByName.find(LowerName(name));
+        if (it != s_canonByName.end())
+            return it->second;
+    }
     const unsigned str = SL_FindLowercaseString(name, kInst);
     return str ? gScrCompilePub[kInst].canonicalStrings[str] : 0;
 }
 
 const char *CanonicalName(unsigned canonical)
 {
+    if (canonical < s_canonNames.size())   // names added after loading still come from the table below
+        return s_canonNames[canonical].empty() ? nullptr : s_canonNames[canonical].c_str();
     static std::vector<unsigned> s_reverse;   // canonical -> string id
     static unsigned s_count = ~0u;
     if (s_count != gScrVarPub[kInst].canonicalStrCount) {
@@ -2534,6 +2556,26 @@ void T5_Pluto_Frame()
         if (g_entities[e.client].client)
             notify(Scr_GetEntityId(kInst, e.client, 0, 0), e.notify.c_str(), e.args, nullptr, 0);
     }
+}
+
+void T5_Pluto_SnapshotCanonicals(int inst)
+{
+    if (inst != (int)kInst)
+        return;
+    const unsigned count = gScrVarPub[kInst].canonicalStrCount;
+    s_canonByName.clear();
+    s_canonNames.assign(count + 1, std::string());
+    for (unsigned str = 1; str < 0x10000; ++str) {
+        const unsigned c = gScrCompilePub[kInst].canonicalStrings[str];
+        if (!c || c > count)
+            continue;
+        const char *t = SL_ConvertToString(str, kInst);
+        if (!t)
+            continue;
+        s_canonNames[c] = t;
+        s_canonByName.emplace(LowerName(t), c);
+    }
+    Com_Printf(15, "[t5] script field names: %u kept\n", (unsigned)s_canonByName.size());
 }
 
 const char *T5_Pluto_CanonicalName(unsigned int canonical)

@@ -113,6 +113,10 @@ struct NativeBot {
     unsigned frame = 0;
     int meleeAt = 0, reloadAt = 0;
     const char *doing = "idle";
+    float hostDist = 0.0f;       // distance to the player it follows
+    int fireSince = 0;           // first fire press without a shot since, for the weapon report
+    int fireClip = -1;
+    int reportAt = 0;
     float targetDist = 0.0f, aimErr = 0.0f;
 };
 NativeBot s_native[64];
@@ -1644,7 +1648,9 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
                 if (i == clientNum || !IsPlayingPlayer(i) || svs.clients[i].bIsTestClient)
                     continue;
                 const float *o = g_entities[i].client->ps.origin;
-                if (Dist3D(ps->origin, o) > 220.0f) {
+                nb.hostDist = Dist3D(ps->origin, o);
+                // close behind the player: starts walking past 150 units, and keeps coming while fighting
+                if (nb.hostDist > 150.0f) {
                     goal[0] = o[0]; goal[1] = o[1]; goal[2] = o[2];
                     haveGoal = true;
                     if (nb.target < 0) nb.doing = "following";
@@ -1664,8 +1670,8 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
             moveDir[1] = wp[1] - ps->origin[1];
             moving = true;
         }
-        // a zombie at arm's length: step back from it while shooting (not while knifing)
-        if (nb.target >= 0 && nb.targetDist < 110.0f && nb.targetDist > 60.0f) {
+        // a zombie at arm's length: step back from it while shooting (not while knifing), never far from the player
+        if (nb.target >= 0 && nb.targetDist < 110.0f && nb.targetDist > 60.0f && nb.hostDist < 260.0f) {
             moveDir[0] = ps->origin[0] - g_entities[nb.target].r.currentOrigin[0];
             moveDir[1] = ps->origin[1] - g_entities[nb.target].r.currentOrigin[1];
             moving = true;
@@ -1712,6 +1718,17 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
 
     // --- shoot, knife, reload, revive
     const int clip = weapon > 0 ? BG_GetAmmoInClip(ps, (unsigned)weapon) : 0;
+    // fire pressed for a second with the clip unchanged: what the weapon code sees (at most every 5 s)
+    if (nb.fireSince && clip == nb.fireClip && now - nb.fireSince > 1000 && now >= nb.reportAt) {
+        nb.reportAt = now + 5000;
+        Com_Printf(15, "[t5] zombies bot %d: fire gives no shot: weapon %d ps.weapon %d state %d time %d delay %d pm_type %d "
+                   "pm_flags %x eFlags %x eFlags2 %x otherFlags %x weapFlags %x fire button %u lastStand %d ground %d\n",
+                   clientNum, weapon, (int)ps->weapon, ps->weaponstate, ps->weaponTime, ps->weaponDelay, ps->pm_type,
+                   ps->pm_flags, ps->eFlags, ps->eFlags2, ps->otherFlags, ps->weapFlags,
+                   weapon > 0 ? PM_GetWeaponFireButton((unsigned)weapon) : 0u, client->lastStand, ps->groundEntityNum);
+    }
+    if (clip != nb.fireClip)
+        nb.fireSince = 0;
     const int reserve = weapon > 0 ? BG_WeaponAmmo(ps, (unsigned)weapon) - clip : 0;
     if (reviving) {
         cmd->button_bits.array[0] |= kBtnUse;
@@ -1724,8 +1741,10 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
             if (nb.aimErr < allowed) {
                 const WeaponDef *d = BG_GetWeaponDef((unsigned)weapon);
                 // full auto: hold; the others: press and let go, one shot a press
-                if ((d && d->fireType == WEAPON_FIRETYPE_FULLAUTO) || (nb.frame & 1))
+                if ((d && d->fireType == WEAPON_FIRETYPE_FULLAUTO) || (nb.frame & 1)) {
                     cmd->button_bits.array[0] |= kBtnFire;
+                    if (!nb.fireSince) { nb.fireSince = now; nb.fireClip = clip; }
+                }
             }
         } else if (reserve > 0 && now >= nb.reloadAt) {
             cmd->button_bits.array[0] |= kBtnReload;
@@ -1806,7 +1825,7 @@ int T5_ZmBot_Wanted()
 {
     static const dvar_s *bots;
     if (!bots)
-        bots = _Dvar_RegisterInt("t5_zmBots", 0, 0, 3, 1u, "Zombies bots T5Jool adds at the start of a map");
+        bots = _Dvar_RegisterInt("t5_zmBots", 0, 0, 3, 0u, "Zombies bots T5Jool adds at the start of a map (not saved: only after Jool Menu > Bots)");
     int n = bots->current.integer;
     if (n > com_maxclients->current.integer - 1)
         n = com_maxclients->current.integer - 1;

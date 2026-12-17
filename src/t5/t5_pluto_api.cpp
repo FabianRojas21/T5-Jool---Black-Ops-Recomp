@@ -1589,14 +1589,49 @@ bool NextWaypoint(NativeBot &nb, int self, const float *origin, const float *eye
 // ---- buying: the map's own trigger_use entities and their script fields
 enum { BUY_WALL = 1, BUY_PERK, BUY_BOX };
 
+bool s_zmLookupLogged;   // the lookup lines are logged once per map
+
+// A field of a script object by name. The canonical lookup first; when it misses (seen on Zombies maps:
+// level.round_number and the wall weapons' zombie_cost were never found), the object's fields by name.
+unsigned FieldByName(unsigned obj, const char *name)
+{
+    if (!obj)
+        return 0;
+    const unsigned field = Canonical(name);
+    unsigned id = field ? FindVariable(kInst, obj, field) : 0;
+    if (id)
+        return id;
+    for (unsigned c = FindFirstSibling(kInst, obj); c; c = FindNextSibling(kInst, c)) {
+        const char *n = CanonicalName(GetVariableName(kInst, c));
+        if (n && !I_stricmp(n, name))
+            return c;
+    }
+    return 0;
+}
+
+// Once per map: what the field lookups see, for the log
+void LogFieldLookup(const char *what, unsigned obj, const char *name)
+{
+    const unsigned str = SL_FindString(name, kInst), lower = SL_FindLowercaseString(name, kInst);
+    const unsigned canonical = Canonical(name);
+    std::string fields;
+    int n = 0;
+    for (unsigned c = obj ? FindFirstSibling(kInst, obj) : 0; c && n < 40; c = FindNextSibling(kInst, c), ++n) {
+        const unsigned vn = GetVariableName(kInst, c);
+        const char *t = CanonicalName(vn);
+        fields += t ? t : ("#" + std::to_string(vn));
+        fields += ' ';
+    }
+    Com_Printf(15, "[t5] zombies bot lookup %s.%s: string %u/%u, canonical %u (count %u), direct %u, by name %u; fields: %s\n",
+        what, name, str, lower, canonical, gScrVarPub[kInst].canonicalStrCount,
+        canonical && obj ? FindVariable(kInst, obj, canonical) : 0, FieldByName(obj, name), fields.c_str());
+}
+
 // A script field of an entity (a map key such as zombie_cost, or one the scripts set): int or string
 bool EntFieldValue(int entnum, const char *name, int *asInt, std::string *asStr)
 {
-    const unsigned field = Canonical(name);
-    if (!field)
-        return false;
     const unsigned obj = Scr_GetEntityId(kInst, entnum, 0, 0);
-    const unsigned id = obj ? FindVariable(kInst, obj, field) : 0;
+    const unsigned id = FieldByName(obj, name);
     if (!id)
         return false;
     VariableValue v = Scr_EvalVariable(kInst, id);
@@ -1707,8 +1742,7 @@ int ZombiesRound()
         return s_round;
     s_readAt = svs.time;
     s_round = 0;
-    const unsigned field = Canonical("round_number");
-    const unsigned id = field ? FindVariable(kInst, gScrVarPub[kInst].levelId, field) : 0;
+    const unsigned id = FieldByName(gScrVarPub[kInst].levelId, "round_number");
     if (id) {
         const VariableValue v = Scr_EvalVariable(kInst, id);
         if (v.type == VAR_INTEGER)
@@ -1812,6 +1846,11 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
             if (g_entities[i].r.inuse && g_entities[i].targetname && !strcmp(EntString(g_entities[i].targetname), "weapon_upgrade")) {
                 EntFieldValue(i, "zombie_cost", &firstCost, nullptr);
                 EntFieldValue(i, "zombie_weapon_upgrade", nullptr, &firstWeap);
+                if (!s_zmLookupLogged) {
+                    s_zmLookupLogged = true;
+                    LogFieldLookup("level", gScrVarPub[kInst].levelId, "round_number");
+                    LogFieldLookup("wall weapon", Scr_GetEntityId(kInst, i, 0, 0), "zombie_cost");
+                }
                 break;
             }
         Com_Printf(15, "[t5] zombies bot %d: nothing to buy: %d points, map has %d wall weapons (first: %s for %d), %d perks, %d boxes\n",
@@ -2222,6 +2261,7 @@ static bool s_zmBotsPending;
 void T5_ZmBot_LevelInit()
 {
     s_zmBotsPending = ZmBotZombieMap();
+    s_zmLookupLogged = false;
     // out of Zombies (the main menu, another mode) the count goes back to 0: a new game starts without bots
     // until they are chosen again in the Jool Menu
     if (!s_zmBotsPending)

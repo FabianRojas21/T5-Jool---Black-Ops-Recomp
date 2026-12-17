@@ -1675,6 +1675,32 @@ bool EntFieldValue(int entnum, const char *name, int *asInt, std::string *asStr)
     return ok;
 }
 
+// What a wall weapon costs. The trigger has no zombie_cost of its own on the stock maps: the scripts keep the
+// price in level.zombie_weapons[ <weapon name> ].cost (the table get_weapon_cost reads).
+int WallWeaponCost(int entnum, const std::string &weap)
+{
+    int cost = 0;
+    if (EntFieldValue(entnum, "zombie_cost", &cost, nullptr) && cost > 0)
+        return cost;
+    const unsigned tableVar = FieldByName(gScrVarPub[kInst].levelId, "zombie_weapons");
+    if (!tableVar || GetValueType(kInst, tableVar) != VAR_POINTER)
+        return 0;
+    const unsigned table = GetVariableValueAddress(kInst, tableVar)->u.pointerValue;
+    const unsigned key = SL_FindString(weap.c_str(), kInst);
+    const unsigned entryVar = table && key ? FindVariable(kInst, table, key) : 0;
+    if (!entryVar || GetValueType(kInst, entryVar) != VAR_POINTER)
+        return 0;
+    const unsigned entry = GetVariableValueAddress(kInst, entryVar)->u.pointerValue;
+    const unsigned costVar = FieldByName(entry, "cost");
+    if (!costVar)
+        return 0;
+    if (GetValueType(kInst, costVar) == VAR_INTEGER)
+        return GetVariableValueAddress(kInst, costVar)->u.intValue;
+    if (GetValueType(kInst, costVar) == VAR_FLOAT)
+        return (int)GetVariableValueAddress(kInst, costVar)->u.floatValue;
+    return 0;
+}
+
 const char *EntString(unsigned short str)
 {
     return str ? SL_ConvertToString(str, kInst) : "";
@@ -1811,7 +1837,7 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
             const int w = BG_FindWeaponIndexForName(weap.c_str());
             if (w <= 0)
                 continue;
-            EntFieldValue(i, "zombie_cost", &cost, nullptr);
+            cost = WallWeaponCost(i, weap);
             if (BG_PlayerHasWeapon(ps, (unsigned)w)) {
                 if (!LowOnAmmo(ps, (unsigned)w))
                     continue;
@@ -1866,8 +1892,8 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
         std::string firstWeap = "-";
         for (int i = com_maxclients->current.integer; i < level.num_entities; ++i)
             if (g_entities[i].r.inuse && g_entities[i].targetname && !strcmp(EntString(g_entities[i].targetname), "weapon_upgrade")) {
-                EntFieldValue(i, "zombie_cost", &firstCost, nullptr);
                 EntFieldValue(i, "zombie_weapon_upgrade", nullptr, &firstWeap);
+                firstCost = WallWeaponCost(i, firstWeap);
                 if (!s_zmLookupLogged) {
                     s_zmLookupLogged = true;
                     LogFieldLookup("level", gScrVarPub[kInst].levelId, "round_number");

@@ -1668,6 +1668,46 @@ int PrimaryCount(const playerState_s *ps, bool *nonPistol)
     return n;
 }
 
+// Ammo running out: a gun with under two clips left in all
+bool LowOnAmmo(const playerState_s *ps, unsigned w)
+{
+    const WeaponVariantDef *v = BG_GetWeaponVariantDef(w);
+    const int clipSize = v && v->iClipSize > 0 ? v->iClipSize : 8;
+    return BG_WeaponAmmo(ps, w) < clipSize * 2;
+}
+
+// All its guns low on ammo (or none at all)
+bool AllGunsLow(const playerState_s *ps)
+{
+    const int count = (int)BG_GetNumWeapons();
+    for (int i = 1; i < count; ++i) {
+        if (!BG_PlayerHasWeapon(ps, (unsigned)i))
+            continue;
+        const WeaponDef *d = BG_GetWeaponDef((unsigned)i);
+        if (d && d->inventoryType == WEAPINVENTORY_PRIMARY && !LowOnAmmo(ps, (unsigned)i))
+            return false;
+    }
+    return true;
+}
+
+// level.round_number of the Zombies scripts (0 when it isn't set), read at most every 2 s
+int ZombiesRound()
+{
+    static int s_round, s_readAt = -1000000;
+    if (svs.time - s_readAt < 2000 && svs.time >= s_readAt)
+        return s_round;
+    s_readAt = svs.time;
+    s_round = 0;
+    const unsigned field = Canonical("round_number");
+    const unsigned id = field ? FindVariable(kInst, gScrVarPub[kInst].levelId, field) : 0;
+    if (id) {
+        const VariableValue v = Scr_EvalVariable(kInst, id);
+        if (v.type == VAR_INTEGER)
+            s_round = v.u.intValue;
+    }
+    return s_round;
+}
+
 // Something worth buying with its points, near the player: wall weapon (while it has only pistols or one gun),
 // perks (Juggernog first), the box (with points to spare). Picks the best affordable, then the nearest.
 void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const float *hostOrigin)
@@ -1676,6 +1716,7 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
     const int score = client->sess.cs.score.score;
     bool nonPistol = false;
     const int primaries = PrimaryCount(ps, &nonPistol);
+    const bool allLow = AllGunsLow(ps);
     int best = -1, bestKind = 0, bestCost = 0;
     float bestValue = -1e9f;
     for (int i = com_maxclients->current.integer; i < level.num_entities; ++i) {
@@ -1703,12 +1744,19 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
             if (!EntFieldValue(i, "zombie_weapon_upgrade", nullptr, &weap) || weap.empty())
                 continue;
             const int w = BG_FindWeaponIndexForName(weap.c_str());
-            if (w <= 0 || BG_PlayerHasWeapon(ps, (unsigned)w))
+            if (w <= 0)
                 continue;
-            if (nonPistol && primaries >= 2)
-                continue;                                  // it has its guns: no wall buys
             EntFieldValue(i, "zombie_cost", &cost, nullptr);
-            value = 100.0f + (float)cost * 0.02f;          // the dearer wall gun is the better one
+            if (BG_PlayerHasWeapon(ps, (unsigned)w)) {
+                if (!LowOnAmmo(ps, (unsigned)w))
+                    continue;
+                cost = cost / 2;                           // ammo for a gun it has: half the price
+                value = allLow ? 200.0f : 90.0f;
+            } else {
+                if (nonPistol && primaries >= 2 && !allLow)
+                    continue;                              // it has its guns, with ammo: no wall buys
+                value = (allLow ? 180.0f : 100.0f) + (float)cost * 0.02f;   // the dearer wall gun is the better one
+            }
         } else if (kind == BUY_PERK) {
             const std::string perk = EntString(e->script_noteworthy);
             cost = PerkCost(perk);
@@ -1798,6 +1846,9 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
         nb.targetDist = Dist3D(eye, aimPoint);
     }
 
+    // round 1: knife only (the classic start: the points go further and the ammo stays)
+    const bool knifeOnly = ZombiesRound() == 1;
+
     // --- where to go
     float goal[3];
     bool haveGoal = false, reviving = false, buying = false;
@@ -1807,23 +1858,38 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
     for (int i = 0; i < level.num_entities && !zombieClose; ++i)
         if (IsZombie(&g_entities[i]) && Dist3D(ps->origin, g_entities[i].r.currentOrigin) < 200.0f)
             zombieClose = true;
+    // when each player went down (the bleed-out runs about 30 s)
+    static int s_downSince[64];
+    for (int i = 0; i < com_maxclients->current.integer && i < 64; ++i) {
+        const bool isDown = IsPlayingPlayer(i) && g_entities[i].client->lastStand;
+        if (!isDown) s_downSince[i] = 0;
+        else if (!s_downSince[i]) s_downSince[i] = now;
+    }
+    bool atDowned = false;
     if (!down) {
-        // a player who is down, when no zombie is on top of the bot
+        // a player who is down: go at once, shooting on the way; beside them, hold use unless a zombie is on the
+        // bot, and even then once the player has been down 15 s (a revive cut short is worse than a hit)
         float best = 1800.0f;
         for (int i = 0; i < com_maxclients->current.integer; ++i) {
             if (i == clientNum || !IsPlayingPlayer(i) || !g_entities[i].client->lastStand)
                 continue;
             const float d = Dist3D(ps->origin, g_entities[i].client->ps.origin);
-            if (d < best && !(zombieClose && d > 80.0f)) {
+            if (d < best) {
                 best = d;
                 goal[0] = g_entities[i].client->ps.origin[0];
                 goal[1] = g_entities[i].client->ps.origin[1];
                 goal[2] = g_entities[i].client->ps.origin[2];
                 haveGoal = true;
-                reviving = d < 64.0f;
+                atDowned = d < 64.0f;
+                bool zombieOnBot = false;
+                for (int k = 0; k < level.num_entities && !zombieOnBot; ++k)
+                    if (IsZombie(&g_entities[k]) && Dist3D(ps->origin, g_entities[k].r.currentOrigin) < 110.0f)
+                        zombieOnBot = true;
+                const bool urgent = i < 64 && s_downSince[i] && now - s_downSince[i] > 15000;
+                reviving = atDowned && (!zombieOnBot || urgent);
             }
         }
-        if (haveGoal) nb.doing = reviving ? "reviving" : "going to revive";
+        if (haveGoal) nb.doing = reviving ? "reviving" : atDowned ? "guarding the downed player" : "going to revive";
         // a purchase near the player, when no zombie is close (stops if the player walks away)
         float hostO[3] = {};
         bool hostFound = false;
@@ -1834,9 +1900,11 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
                 hostFound = true;
                 break;
             }
+        // no zombie within 400 units (250 when its guns are nearly empty: then the buy is the fight)
+        const float calmRadius = AllGunsLow(ps) ? 250.0f : 400.0f;
         bool nearZombie = false;
         for (int i = 0; i < level.num_entities && !nearZombie; ++i)
-            if (IsZombie(&g_entities[i]) && Dist3D(ps->origin, g_entities[i].r.currentOrigin) < 400.0f)
+            if (IsZombie(&g_entities[i]) && Dist3D(ps->origin, g_entities[i].r.currentOrigin) < calmRadius)
                 nearZombie = true;
         if (!haveGoal && hostFound && !nearZombie && now >= nb.nextBuyScan && nb.buyEnt < 0) {
             nb.nextBuyScan = now + 1500;
@@ -1906,15 +1974,21 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
     // --- movement
     float moveDir[2] = { 0.0f, 0.0f };
     bool moving = false;
-    if (!down && !reviving && !buying) {
+    if (!down && !reviving && !buying && !atDowned) {
         float wp[3];
         if (haveGoal && NextWaypoint(nb, clientNum, ps->origin, eye, goal, wp)) {
             moveDir[0] = wp[0] - ps->origin[0];
             moveDir[1] = wp[1] - ps->origin[1];
             moving = true;
         }
+        // round 1: knife only, so it walks up to the zombie (staying near the player)
+        if (knifeOnly && nb.target >= 0 && nb.targetDist > 50.0f && nb.targetDist < 450.0f && nb.hostDist < 350.0f) {
+            moveDir[0] = g_entities[nb.target].r.currentOrigin[0] - ps->origin[0];
+            moveDir[1] = g_entities[nb.target].r.currentOrigin[1] - ps->origin[1];
+            moving = true;
+        }
         // a zombie at arm's length: step back from it while shooting (not while knifing), never far from the player
-        if (nb.target >= 0 && nb.targetDist < 110.0f && nb.targetDist > 60.0f && nb.hostDist < 260.0f) {
+        else if (!knifeOnly && nb.target >= 0 && nb.targetDist < 110.0f && nb.targetDist > 60.0f && nb.hostDist < 260.0f) {
             moveDir[0] = ps->origin[0] - g_entities[nb.target].r.currentOrigin[0];
             moveDir[1] = ps->origin[1] - g_entities[nb.target].r.currentOrigin[1];
             moving = true;
@@ -1986,9 +2060,11 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
         if (!boxWait && (nb.frame % 6) == 0)
             cmd->button_bits.array[0] |= kBtnUse;
     } else if (nb.target >= 0) {
-        if (nb.targetDist < 64.0f && now >= nb.meleeAt) {
+        if (nb.targetDist < (knifeOnly ? 72.0f : 64.0f) && now >= nb.meleeAt) {
             cmd->button_bits.array[0] |= kBtnMelee;
             nb.meleeAt = now + 450;
+        } else if (knifeOnly && !down) {
+            // round 1: no shots (down, it can only shoot)
         } else if (clip > 0) {
             const float allowed = std::atan2(22.0f, nb.targetDist > 1.0f ? nb.targetDist : 1.0f) * 57.29578f + 2.0f;
             if (nb.aimErr < allowed) {

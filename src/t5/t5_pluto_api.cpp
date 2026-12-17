@@ -121,6 +121,7 @@ struct NativeBot {
     // buying (wall weapons, perks, the box)
     int buyEnt = -1, buyKind = 0, buyCost = 0;
     int buyStart = 0, buyScore = 0, boxTakeUntil = 0;
+    int buyPickedAt = 0;                // when it set off for the purchase (gives up if it never gets there)
     int nextBuyScan = 0;
     std::map<int, int> buyTriedUntil;   // trigger -> no new try before this time
     std::set<std::string> perks;        // perks it bought
@@ -1909,6 +1910,7 @@ void PickPurchase(NativeBot &nb, int clientNum, const gclient_s *client, const f
         nb.buyKind = bestKind;
         nb.buyCost = bestCost;
         nb.buyStart = 0;
+        nb.buyPickedAt = svs.time;
         Com_Printf(15, "[t5] zombies bot %d: going to buy %s (%s, %d points of %d)\n", clientNum,
                    bestKind == BUY_WALL ? "a wall weapon" : bestKind == BUY_PERK ? "a perk" : "from the box",
                    EntString(g_entities[best].targetname), bestCost, score);
@@ -2058,7 +2060,12 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
                 nb.buyEnt = -1;                            // gone, or the player left
             } else if (!haveGoal && (!nearZombie || !anyAmmo)) {
                 const int score = client->sess.cs.score.score;
-                if (InsideBox(be, ps->origin, 12.0f)) {
+                if (!nb.buyStart && now - nb.buyPickedAt > 12000) {
+                    // 12 s and still not at the trigger (no path, or it can't get inside): leave it a while
+                    Com_Printf(15, "[t5] zombies bot %d: could not reach the purchase, back to the player\n", clientNum);
+                    nb.buyTriedUntil[nb.buyEnt] = now + 60000;
+                    nb.buyEnt = -1;
+                } else if (InsideBox(be, ps->origin, 24.0f)) {
                     buying = true;
                     buyLook[0] = c[0]; buyLook[1] = c[1]; buyLook[2] = c[2];
                     nb.doing = "buying";

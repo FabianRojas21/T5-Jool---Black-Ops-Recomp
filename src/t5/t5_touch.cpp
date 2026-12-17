@@ -20,6 +20,7 @@
 #include <gfx_d3d/r_material.h>
 #include <gfx_d3d/r_rendercmds.h>
 #include <qcommon/common.h>
+#include <qcommon/cmd.h>
 #include <universal/dvar.h>
 #include <ui/ui_main.h>
 
@@ -39,6 +40,7 @@ extern "C" void bo1_inject_mouse_delta(int dx, int dy); // sdl_user32.cpp (dentr
 
 namespace
 {
+const dvar_s *bo1_touch_autosprint, *t5_kbmAdsHold;
 const dvar_s *bo1_touch, *bo1_touch_opacity, *bo1_touch_scale, *bo1_touch_look, *bo1_touch_autohide, *bo1_touch_smooth,
     *bo1_touch_button_look, *bo1_touch_adsfire, *bo1_touch_sticks;
 
@@ -801,6 +803,10 @@ void BO1Touch_Init()
     bo1_touch_adsfire = _Dvar_RegisterBool("bo1_touch_adsfire", false, 1u,
                                             "T5Jool: AIM+FIRE touch button (aims, then fires, with one finger)");
     bo1_touch_sticks = _Dvar_RegisterBool("bo1_touch_sticks", false, 1u, "T5Jool: L3 and R3 touch buttons (stick clicks)");
+    bo1_touch_autosprint = _Dvar_RegisterBool("bo1_touch_autosprint", true, 1u,
+        "T5Jool: pushing the touch stick past its ring sprints (off: only the sprint button)");
+    t5_kbmAdsHold = _Dvar_RegisterBool("t5_kbmAdsHold", false, 1u,
+        "T5Jool: right mouse button aims while held (off: it toggles aiming, as the game's default)");
     bo1_touch_smooth = _Dvar_RegisterFloat("bo1_touch_smooth", 0.5f, 0.0f, 2.0f, 1u, "T5Jool: touch aim smoothing (0 = off)");
     bo1_touch_autohide = _Dvar_RegisterBool("bo1_touch_autohide", true, 1u, "T5Jool: nasconde i comandi touch quando si usa un controller");
 }
@@ -917,8 +923,23 @@ bool BO1Touch_HandleEvent(const SDL_Event *e)
     return true;
 }
 
+// Keyboard and mouse: the right button holds or toggles aiming (t5_kbmAdsHold), bound once the game's own
+// bindings have loaded and again when the setting changes
+static void ApplyKbmAdsBind()
+{
+    static int s_frames, s_applied = -1;
+    if (!t5_kbmAdsHold || ++s_frames < 120)
+        return;
+    const int hold = t5_kbmAdsHold->current.enabled ? 1 : 0;
+    if (hold == s_applied)
+        return;
+    s_applied = hold;
+    Cbuf_AddText(0, hold ? "bind MOUSE2 \"+speed_throw\"\n" : "bind MOUSE2 \"+toggleads_throw\"\n");
+}
+
 void BO1Touch_FlushLook()
 {
+    ApplyKbmAdsBind();
     const Uint64 now = SDL_GetPerformanceCounter();
     const double dt = s_lastFlush ? (double)(now - s_lastFlush) / (double)SDL_GetPerformanceFrequency() : 0.016;
     s_lastFlush = now;
@@ -1084,7 +1105,7 @@ bool BO1Touch_GetPad(XINPUT_GAMEPAD *pad)
             float vx = (f.x - f.x0) / stickR, vy = (f.y - f.y0) / stickR;
             const float len = sqrtf(vx * vx + vy * vy);
             // oltre l'anello = scatto (pressione della levetta sinistra)
-            if (len > 1.35f && vy < 0.0f)
+            if (len > 1.35f && vy < 0.0f && (!bo1_touch_autosprint || bo1_touch_autosprint->current.enabled))
                 pad->wButtons |= XINPUT_GAMEPAD_LEFT_THUMB;
             if (len > 1.0f)
             {
@@ -1355,7 +1376,7 @@ void BO1Touch_Draw(int localClientNum)
         stick = true;
         float vx = fg.x - fg.x0, vy = fg.y - fg.y0;
         const float len = sqrtf(vx * vx + vy * vy);
-        const bool sprint = len > stickR * 1.35f && vy < 0.0f;
+        const bool sprint = len > stickR * 1.35f && vy < 0.0f && (!bo1_touch_autosprint || bo1_touch_autosprint->current.enabled);
         Circle(disc, fg.x0, fg.y0, stickR, fill);
         Circle(ring, fg.x0, fg.y0, stickR, sprint ? edgeFire : edge);
         if (len > stickR)

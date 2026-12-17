@@ -1574,6 +1574,11 @@ public class LauncherActivity extends Activity {
         toggle("Full speed strafing and backwards", "The game slows moving sideways (80%) and backwards (70%), on PC too. "
             + "On: full speed in every direction, in your own games and for everyone when you host", mSettings.fullSpeed,
             v -> mSettings.fullSpeed = v != 0);
+        section("KEYBOARD AND MOUSE");
+        slider("Mouse sensitivity", "How fast the camera turns with the mouse. 50 is the game's default (sensitivity 5.0), 100 is twice as fast", 5, 300,
+            mSettings.mouseSens, "", v -> mSettings.mouseSens = v);
+        toggle("Hold to aim (right mouse button)", "On: aim while the button is held. Off: a click aims, another click "
+            + "stops, as the game's default", mSettings.kbmAdsHold, v -> mSettings.kbmAdsHold = v != 0);
         section("VIBRATION");
         toggle("Vibration", "Controller rumble, or the device's motor without a controller", mSettings.rumble,
             v -> mSettings.rumble = v != 0);
@@ -1604,6 +1609,8 @@ public class LauncherActivity extends Activity {
         toggle("AIM+FIRE button", "One button that aims down the sights and then fires on its own, as in phone shooters. "
             + "Move or resize it in the layout editor", mSettings.touchAdsFire,
             v -> mSettings.touchAdsFire = v != 0);
+        toggle("Sprint with the stick", "Pushing the move stick past its ring sprints. Off: only the sprint button "
+            + "(or L3) sprints", mSettings.touchAutoSprint, v -> mSettings.touchAutoSprint = v != 0);
         toggle("L3 and R3 buttons", "Two extra buttons for the stick clicks, for mods and menus that use them. "
             + "Sprint and melee still work as before. Move or resize them in the layout editor", mSettings.touchSticks,
             v -> mSettings.touchSticks = v != 0);

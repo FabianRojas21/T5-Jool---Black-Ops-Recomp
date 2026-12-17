@@ -94,6 +94,9 @@ final class T5Settings {
     boolean touchButtonLook = true; // bo1_touch_button_look: dragging on Fire / Aim turns the camera
     boolean touchAdsFire = false;   // bo1_touch_adsfire: the AIM+FIRE button
     boolean touchSticks = false;    // bo1_touch_sticks: L3 and R3 buttons
+    boolean touchAutoSprint = true; // bo1_touch_autosprint: the stick past its ring sprints
+    int mouseSens = 50;             // sensitivity x10 (the game's default 5.0)
+    boolean kbmAdsHold = false;     // t5_kbmAdsHold: right mouse button aims while held
     boolean splitScreen = false;    // bo1_splitscreen: experimental local split-screen in Zombies
     boolean fullSpeed = false;      // bo1_fullspeed: strafing and backwards at full speed
     boolean modMenu = false;        // bo1_modmenu: the built-in mod menu, installed from Settings > Mods
@@ -239,6 +242,9 @@ final class T5Settings {
         s.touchButtonLook = p.getBoolean("touchButtonLook", true);
         s.touchAdsFire = p.getBoolean("touchAdsFire", false);
         s.touchSticks = p.getBoolean("touchSticks", false);
+        s.touchAutoSprint = p.getBoolean("touchAutoSprint", true);
+        s.mouseSens = p.getInt("mouseSens", 50);
+        s.kbmAdsHold = p.getBoolean("kbmAdsHold", false);
         s.modMenu = p.getBoolean("modMenu", false);
         s.fullSpeed = p.getBoolean("fullSpeed", false);
         s.splitScreen = p.getBoolean("splitScreen", false);
@@ -304,6 +310,9 @@ final class T5Settings {
             .putBoolean("touchButtonLook", touchButtonLook)
             .putBoolean("touchAdsFire", touchAdsFire)
             .putBoolean("touchSticks", touchSticks)
+            .putBoolean("touchAutoSprint", touchAutoSprint)
+            .putInt("mouseSens", mouseSens)
+            .putBoolean("kbmAdsHold", kbmAdsHold)
             .putBoolean("modMenu", modMenu)
             .putBoolean("fullSpeed", fullSpeed)
             .putBoolean("splitScreen", splitScreen)
@@ -467,6 +476,9 @@ final class T5Settings {
         set(a, "bo1_touch_button_look", touchButtonLook ? "1" : "0");
         set(a, "bo1_touch_adsfire", touchAdsFire ? "1" : "0");
         set(a, "bo1_touch_sticks", touchSticks ? "1" : "0");
+        set(a, "bo1_touch_autosprint", touchAutoSprint ? "1" : "0");
+        set(a, "sensitivity", String.format(java.util.Locale.US, "%.1f", mouseSens / 10.0f));
+        set(a, "t5_kbmAdsHold", kbmAdsHold ? "1" : "0");
         set(a, "bo1_modmenu", modMenu ? "1" : "0");
         set(a, "bo1_fullspeed", fullSpeed ? "1" : "0");
         set(a, "bo1_splitscreen", splitScreen ? "1" : "0");

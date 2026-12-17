@@ -1788,8 +1788,41 @@ bool T5_ZmBot_BrainOn()
     return brain->current.enabled;
 }
 
-int T5_ZmBot_Wanted() { return 0; }
+// Jool Menu > Zombies > Bots (t5_zmBots, saved): how many bots T5Jool adds. They join at the moment a bots
+// script's init() would add them (right after the level's scripts load, before the player joins the new map),
+// so the Zombies scripts bring them in and spawn them as they did with the script. The game does not wait
+// for them (getnumexpectedplayers is untouched).
+int T5_ZmBot_Wanted()
+{
+    static const dvar_s *bots;
+    if (!bots)
+        bots = _Dvar_RegisterInt("t5_zmBots", 0, 0, 3, 1u, "Zombies bots T5Jool adds at the start of a map");
+    int n = bots->current.integer;
+    if (n > com_maxclients->current.integer - 1)
+        n = com_maxclients->current.integer - 1;
+    return n < 0 ? 0 : n;
+}
 int T5_ZmBot_Expected() { return 0; }
+
+void T5_ZmBot_LevelInit()
+{
+    if (!Com_IsZombieMap(Dvar_GetString("mapname")))
+        return;
+    const int wanted = T5_ZmBot_Wanted();
+    int have = 0;
+    for (int i = 1; i < com_maxclients->current.integer; ++i)
+        if (svs.clients[i].header.state >= CS_CONNECTED && svs.clients[i].bIsTestClient)
+            ++have;
+    while (have < wanted) {
+        if (T5_ZmBot_Add() < 0) {
+            Com_Printf(15, "[t5] zombies bot: could not join (%d of %d)\n", have, wanted);
+            break;
+        }
+        ++have;
+    }
+    while (have > wanted && T5_ZmBot_Kick())
+        --have;
+}
 
 void T5_ZmBot_ServerFrame(int respawnFunc)
 {

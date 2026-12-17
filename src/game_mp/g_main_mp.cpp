@@ -1240,6 +1240,12 @@ void __cdecl    G_InitGame(int levelTime, int randomSeed, int restart, int regis
                 Scr_LoadLevel();
             }
             T5_Pluto_RunInit();   // T5Jool: init() of the loose scripts
+#ifdef KISAK_SP
+            {
+                void T5_ZmBot_LevelInit();
+                T5_ZmBot_LevelInit();   // T5Jool: the Zombies bots of the Jool Menu, when a bots script would add them
+            }
+#endif
 
             {
                 PROF_SCOPED("Startup Gametype");

@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Zombies
-- **T5Jool plays the Zombies bots.** With a bots script that adds the bots (it brings them into the game), T5Jool now plays them itself: they follow you along the map's paths and get themselves unstuck, shoot the nearest zombie they can see (turning to aim like a player, not instantly), reload, knife zombies that reach them, switch to a weapon that has ammo, and revive players who are down. Jool Menu > Zombies > **Bot brain** turns it off, to let the script play them as before. First version: they don't buy weapons or perks or open doors yet.
+- **T5Jool's own Zombies bots.** Jool Menu > Zombies > **Bots** sets how many bots play with you (up to three, saved); **Restart the map with them** starts the map again with them. No script mod is needed: T5Jool adds them when the map starts and plays them itself. They follow you along the map's paths and get themselves unstuck, shoot the nearest zombie they can see (turning to aim like a player, not instantly), reload, knife zombies that reach them, switch to a weapon that has ammo, and revive players who are down. Bots added by a bots script are played the same way. First version: they don't buy weapons or perks or open doors yet.
 
 ### Fixes
 - **Android 17: the app now targets it (API 37).** The Back gesture keeps working in the game (it opens the menu, as before) and in the launcher; the camo editor stays clear of the status bar. On Android 17 the app asks once for **Nearby devices / local network** access: it is only needed for LAN games on the same Wi-Fi, internet games work without it.

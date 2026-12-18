@@ -4068,6 +4068,12 @@ void __cdecl UI_UIContext_OpenToastPopup(
 
 void __cdecl UI_OpenMenu(int localClientNum, const char *menuName)
 {
+    if (menuName && (!strcmp(menuName, "popup_gettingdata")
+        || !strcmp(menuName, "popup_downloadinginfo")
+        || !strcmp(menuName, "popup_downloadingfile")
+        || !strcmp(menuName, "popup_downloadingcompressedstats")
+        || !strcmp(menuName, "popup_fetchstats")))
+        return;
     int UIContextIndex; // eax
 
     UIContextIndex = Com_LocalClient_GetUIContextIndex(localClientNum);

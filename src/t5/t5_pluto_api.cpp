@@ -1983,7 +1983,7 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
     const bool knifeOnly = round == 1 || !anyAmmo;
     // what it is up to, every 4 s for the first 10 minutes
     static int s_infoAt[64], s_infoLines[64];
-    if (now >= s_infoAt[clientNum] && s_infoLines[clientNum] < 150) {
+    if (now >= s_infoAt[clientNum] && s_infoLines[clientNum] < 900) {   // about an hour of play
         s_infoAt[clientNum] = now + 4000;
         ++s_infoLines[clientNum];
         Com_Printf(15, "[t5] zombies bot %d: round %d, %d points, %s, %s, buying %d\n", clientNum, round,

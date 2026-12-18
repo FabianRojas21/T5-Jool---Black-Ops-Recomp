@@ -341,7 +341,7 @@ void Build(gentity_s *ent)
         add("Go to round  (Left / Right to pick)", std::to_string(s_roundTarget) + "  (now " + std::to_string(LevelInt("round_number", 0)) + ")", ZM_ROUND);
         add("Drop power-up  (Left / Right to pick)", kPowerups[s_powerup].label, ZM_POWERUP);
         add("Pack-a-Punch this weapon", "", PAP);
-        add("Bots (play with you)", std::to_string(T5_ZmBot_Wanted()) + "  <  >", ZM_BOT_ADD);
+        add("Bots (experimental)", std::to_string(T5_ZmBot_Wanted()) + "  <  >", ZM_BOT_ADD);
         add("Restart the map with them", std::to_string(T5_ZmBot_Count()) + " in game now", ZM_BOT_KICK);
         add("Back", "", BACK);
         break;
@@ -446,7 +446,7 @@ void Activate(gentity_s *ent, int id, int dir)
         if (n > 3) n = change ? 3 : 0;
         if (n < 0) n = 0;
         Dvar_SetIntByName("t5_zmBotCount", n);
-        Notice("Bots join when the map starts: Restart the map with them");
+        Notice("Experimental. Bots join when the map starts: Restart the map with them");
         return;
     }
     case ZM_BOT_KICK:

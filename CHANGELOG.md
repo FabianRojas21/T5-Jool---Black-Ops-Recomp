@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Split-screen
+- **Vulkan: no more white area in split-screen** on Mali phones. The part of the screen around the two views is now cleared to black every frame.
+
 ### Zombies
 - **Jool Menu: refilling ammo no longer crashes** when a weapon has no free ammo slot.
 - **Co-op: bleeding out no longer resets your points to 500.** A player who dies keeps their points on respawn, with the original game's small penalty and 1500-point minimum.

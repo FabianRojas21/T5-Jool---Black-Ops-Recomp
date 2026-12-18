@@ -2027,10 +2027,22 @@ static void nxVkEndPass(void)
 
 static bool s_dynDirty = true;   // viewport, scissor and the rest are set again after a new pass begins
 
+// The back buffer's first pass of a frame clears it to black unless the game clears it whole. D3D9 leaves it
+// undefined after Present and the game only clears its views: in split-screen the strip around the two
+// views (a very wide screen letterboxes them) kept whatever it last held, white on Mali.
+static bool s_bbFresh = true;
+
 static void nxVkBeginPass(void)
 {
     if (s_pass.active || !s_rt || !s_rt->owner || (!s_rt->owner->image && !s_rt->owner->vf.nullRt))
         return;
+    if (s_bbFresh && (void *)s_rt == (void *)s_device.backBuffer && !s_rt->owner->vf.nullRt) {
+        s_bbFresh = false;
+        if (!s_pass.clearC) {
+            s_pass.clearC = true;
+            s_pass.cc.color = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+        }
+    }
     NxVkTexture *ct = s_rt->owner;
     NxVkSurface *dsS = nxVkEffectiveDs();
     NxVkTexture *dt = dsS ? dsS->owner : nullptr;
@@ -5706,6 +5718,7 @@ static void nxVkHudDraw(NxVkSurface *bb)
 static HRESULT nxVkPresent(DWORD flags)
 {
     NXVK_PROF(NXVK_P_PRESENT);
+    s_bbFresh = true;   // see nxVkBeginPass (set first: Present's own passes don't touch the game's back buffer)
     if (s_vkFailed)
         return D3D_OK;
     ++s_presents;

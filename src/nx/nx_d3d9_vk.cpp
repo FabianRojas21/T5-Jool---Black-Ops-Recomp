@@ -2032,6 +2032,72 @@ static bool s_dynDirty = true;   // viewport, scissor and the rest are set again
 // views (a very wide screen letterboxes them) kept whatever it last held, white on Mali.
 static bool s_bbFresh = true;
 
+// Split-screen diagnostics: what lands on the back buffer in a frame (the viewports draws use, the clears),
+// logged every 600 frames and on the first frames after the number of viewports changes.
+struct NxVkBbDiag {
+    struct Rect { int x, y, w, h; unsigned n; };
+    Rect vp[8];
+    int nVp;
+    char clears[512];
+    int clearLen, nClears;
+    bool blackCleared, wholeCleared;
+    unsigned frame;
+    int lastNVp, logLeft;
+};
+static NxVkBbDiag s_bbDiag = { {}, 0, {}, 0, 0, false, false, 0, -1, 3 };
+
+static void nxVkBbDiagViewport(int x, int y, int w, int h)
+{
+    NxVkBbDiag &d = s_bbDiag;
+    for (int i = 0; i < d.nVp; ++i)
+        if (d.vp[i].x == x && d.vp[i].y == y && d.vp[i].w == w && d.vp[i].h == h) {
+            ++d.vp[i].n;
+            return;
+        }
+    if (d.nVp < 8)
+        d.vp[d.nVp++] = { x, y, w, h, 1 };
+}
+
+static void nxVkBbDiagClear(DWORD flags, D3DCOLOR color, long x0, long y0, long x1, long y1, bool whole)
+{
+    NxVkBbDiag &d = s_bbDiag;
+    ++d.nClears;
+    if (whole && (flags & D3DCLEAR_TARGET))
+        d.wholeCleared = true;
+    if (d.clearLen < (int)sizeof(d.clears) - 64)
+        d.clearLen += snprintf(d.clears + d.clearLen, sizeof(d.clears) - d.clearLen, " [%ld,%ld %ldx%ld%s%s #%08x]",
+            x0, y0, x1 - x0, y1 - y0, (flags & D3DCLEAR_TARGET) ? " colour" : "", (flags & D3DCLEAR_ZBUFFER) ? " depth" : "",
+            (unsigned)color);
+}
+
+static void nxVkBbDiagFrame(uint32_t bbW, uint32_t bbH, uint32_t scW, uint32_t scH)
+{
+    NxVkBbDiag &d = s_bbDiag;
+    ++d.frame;
+    if (d.nVp != d.lastNVp) {
+        d.lastNVp = d.nVp;
+        d.logLeft = 3;
+    }
+    if (d.logLeft > 0 || d.frame % 600 == 0) {
+        if (d.logLeft > 0)
+            --d.logLeft;
+        char vps[384];
+        int len = 0;
+        vps[0] = 0;
+        for (int i = 0; i < d.nVp && len < (int)sizeof(vps) - 48; ++i)
+            len += snprintf(vps + len, sizeof(vps) - len, " [%d,%d %dx%d: %u draws]", d.vp[i].x, d.vp[i].y, d.vp[i].w,
+                d.vp[i].h, d.vp[i].n);
+        VKLOG("split: frame %u, back buffer %ux%u on a %ux%u screen; viewports%s; %d clears%s%s%s\n", d.frame, bbW, bbH,
+            scW, scH, d.nVp ? vps : " none", d.nClears, d.nClears ? ":" : "", d.clears,
+            d.wholeCleared ? "; cleared whole by the game" : d.blackCleared ? "; cleared black by T5Jool" : "; not cleared whole");
+    }
+    d.nVp = 0;
+    d.clearLen = 0;
+    d.clears[0] = 0;
+    d.nClears = 0;
+    d.blackCleared = d.wholeCleared = false;
+}
+
 static void nxVkBeginPass(void)
 {
     if (s_pass.active || !s_rt || !s_rt->owner || (!s_rt->owner->image && !s_rt->owner->vf.nullRt))
@@ -2041,6 +2107,7 @@ static void nxVkBeginPass(void)
         if (!s_pass.clearC) {
             s_pass.clearC = true;
             s_pass.cc.color = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+            s_bbDiag.blackCleared = true;
         }
     }
     NxVkTexture *ct = s_rt->owner;
@@ -3993,6 +4060,8 @@ static void nxVkSetDynamic(void)
         vp.Width = W;
         vp.Height = H;
     }
+    if ((void *)s_pass.rt == (void *)s_device.backBuffer)
+        nxVkBbDiagViewport((int)vp.X, (int)vp.Y, (int)vp.Width, (int)vp.Height);
     if (s_dynDirty || memcmp(&vp, &s_lastVp, sizeof(vp))) {
         VkViewport v = { (float)vp.X, (float)vp.Y, (float)vp.Width, (float)vp.Height, vp.MinZ, vp.MaxZ };
         vkCmdSetViewport(cb, 0, 1, &v);
@@ -4789,6 +4858,8 @@ HRESULT IDirect3DDevice9::Clear(DWORD count, const D3DRECT *rects, DWORD flags, 
     vx1 = std::min(vx1, W);
     vy1 = std::min(vy1, H);
     const bool whole = !(rects && count) && vx0 == 0 && vy0 == 0 && vx1 == W && vy1 == H;
+    if ((void *)s_rt == (void *)s_device.backBuffer)
+        nxVkBbDiagClear(flags, color, vx0, vy0, vx1, vy1, whole);
     const bool dsFits = dsNow != nullptr;
     if (whole && !s_pass.active) {
         // Before anything is drawn: the clear becomes the next pass's load operation.
@@ -5728,6 +5799,8 @@ static HRESULT nxVkPresent(DWORD flags)
     s_lastDraws = s_frameDraws;
     s_lastPasses = s_framePasses;
     s_frameDraws = s_framePasses = 0;
+    if (bb)
+        nxVkBbDiagFrame(bb->width, bb->height, s_swapExtent.width, s_swapExtent.height);
     nxVkHudDraw(bb);
     NxVkFrame &f = nxVkCur();
     bool presented = false;

@@ -3923,6 +3923,28 @@ void __cdecl R_GenerateSortedDrawSurfs(
     viewInfo->cullViewInfo.scissorViewport = sceneParms->scissorViewport;
     viewInfo->dynamicShadowType = dynamicShadowType;
     viewInfo->localClientNum = sceneParms->localClientNum;
+    {
+        // T5Jool: split-screen diagnostics. Each view's rectangles: when the number of views changes, then
+        // once every 600 views (about every 10 s in split-screen).
+        // s_frameViews: views made in the frame being built, s_prevViews: in the one before.
+        static int s_frameViews, s_prevViews = -1, s_viewLog;
+        if (viewInfoIndex == 0) {
+            if (s_frameViews != s_prevViews)
+                s_viewLog = 0;   // split-screen started or ended: log the next views at once
+            s_prevViews = s_frameViews;
+            s_frameViews = 0;
+        }
+        ++s_frameViews;
+        if (s_viewLog++ % 600 < 4) {
+            const GfxViewport &sv = sceneParms->sceneViewport, &dv = sceneParms->displayViewport,
+                              &cv = sceneParms->scissorViewport;
+            Com_Printf(8, "[t5-split] view %d, local client %d: scene %d,%d %dx%d, display %d,%d %dx%d, scissor %d,%d %dx%d;"
+                " screen %dx%d, scene buffer %dx%d\n",
+                viewInfoIndex, sceneParms->localClientNum, sv.x, sv.y, sv.width, sv.height, dv.x, dv.y, dv.width,
+                dv.height, cv.x, cv.y, cv.width, cv.height, vidConfig.displayWidth, vidConfig.displayHeight,
+                vidConfig.sceneWidth, vidConfig.sceneHeight);
+        }
+    }
     viewInfo->isRenderingFullScreen = sceneParms->isRenderingFullScreen;
     viewInfo->playerTeleported = sceneParms->playerTeleported;
     viewInfo->blurRadius = sceneParms->blurRadius;

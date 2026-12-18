@@ -51,7 +51,7 @@ void __cdecl Live_ShowConnectingDialog()
     }
     else if ( !Menu_IsMenuOpenAndVisible(0, "popup_inliveconnectingtodw") )
     {
-        UI_OpenMenu(0, "popup_inliveconnectingtodw");
+        // Skipped in LAN/offline mode
     }
     if ( allInfoDownloaded && Menu_IsMenuOpenAndVisible(0, "popup_connectingtodw") )
         UI_CloseMenu(0, "popup_connectingtodw");

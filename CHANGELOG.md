@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Zombies
+- **Jool Menu: refilling ammo no longer crashes** when a weapon has no free ammo slot.
 - **Co-op: bleeding out no longer resets your points to 500.** A player who dies keeps their points on respawn, with the original game's small penalty and 1500-point minimum.
 
 ### Controls

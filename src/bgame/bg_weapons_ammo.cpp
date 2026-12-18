@@ -263,6 +263,7 @@ void __cdecl BG_AddAmmoToClip(playerState_s *ps, int clipIndex, int amount)
                         "clip",
                         v3) )
             __debugbreak();
+        return;   // T5Jool: no free clip slot (seen from the mod menu's ammo): the retail game would write through null
     }
 #ifdef KISAK_SP
     const int count = BG_AmmoAdd_SP(amount, clip->count);

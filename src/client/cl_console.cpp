@@ -4207,11 +4207,7 @@ void __cdecl Con_Restricted_InitLists()
     if (useFastFile->current.enabled)
         StringTable_GetAsset("devconsole_restrict_access_sp.csv", (XAssetHeader *)&table);
 #else
-    LicenseType = SV_GetLicenseType();
-    if ( SV_IsServerRanked(LicenseType) )
-        StringTable_GetAsset("mp/devconsole_restrict_access_dedicated_ranked_mp.csv", (XAssetHeader *)&table);
-    else
-        StringTable_GetAsset("mp/devconsole_restrict_access_dedicated_mp.csv", (XAssetHeader *)&table);
+    table = nullptr;
 #endif
     if ( table )
     {

@@ -1660,7 +1660,7 @@ void __cdecl CL_CACValidate_Frame()
                     {
                         cls.pingUpdateSource = 1;
                         cls.lastFindSessionsTime = Sys_Milliseconds();
-                        UI_OpenMenu(0, "popup_gettingdata");
+                        // Skipped in LAN/offline mode
                         Com_DPrintf(14, "CAC_NOTVALIDATED --> CAC_FINDING\n");
                         g_cacValidateState = CAC_FINDING;
                         g_cacValidateTimeout = Sys_Milliseconds();
@@ -1672,7 +1672,7 @@ void __cdecl CL_CACValidate_Frame()
                 }
                 else
                 {
-                    UI_OpenMenu(0, "popup_gettingdata");
+                    // Skipped in LAN/offline mode
                     Com_Printf(14, "CAC_NOTVALIDATED --> CAC_FOUND\n");
                     g_cacValidateState = CAC_FOUND;
                 }

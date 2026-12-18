@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import socket
 import statistics
 import subprocess
 import tempfile
@@ -45,6 +46,24 @@ RESOLUTIONS = (
     "1920x1080",
 )
 FPS_LIMITS = ("60", "90", "120")
+MP_MAPS = (
+    "mp_nuked",
+    "mp_firingrange",
+    "mp_array",
+    "mp_cairo",
+    "mp_cosmodrome",
+    "mp_cracked",
+    "mp_crisis",
+    "mp_duga",
+    "mp_hanoi",
+    "mp_havoc",
+    "mp_mountain",
+    "mp_radiation",
+    "mp_russianbase",
+    "mp_villa",
+)
+MP_GAME_TYPES = ("tdm", "dm", "dom", "dem", "sd", "ctf", "koth", "sab")
+LAN_CONNECT_PORT = 3074
 MEMORY_LIMITS = {
     "4.0G": ("4.0G", "3.5G"),
     "4.5G": ("4.5G", "4.0G"),
@@ -136,6 +155,8 @@ DEFAULT_SETTINGS = {
     "memory_limit": "4.5G",
     "graphics_quality": "Bajo (Máxima fluidez)",
     "connect": "",
+    "mp_map": "mp_nuked",
+    "mp_mode": "tdm",
 }
 
 BACKGROUND = "#111318"
@@ -152,6 +173,148 @@ class LauncherError(Exception):
 
 class BenchmarkCleanupError(LauncherError):
     pass
+
+
+VIRTUAL_INTERFACE_PREFIXES = (
+    "br-",
+    "docker",
+    "lxc",
+    "podman",
+    "virbr",
+    "veth",
+    "vboxnet",
+    "vmnet",
+    "tun",
+    "tap",
+)
+VIRTUAL_INTERFACE_ADDRESSES = {
+    "172.16.0.2",
+}
+VIRTUAL_INTERFACE_NETWORKS = (
+    ipaddress.IPv4Network("10.0.3.0/24"),
+    ipaddress.IPv4Network("172.17.0.0/16"),
+)
+
+
+def _is_usable_lan_address(address, interface=None):
+    try:
+        parsed = ipaddress.IPv4Address(address)
+    except ipaddress.AddressValueError:
+        return False
+    if (
+        parsed.is_unspecified
+        or parsed.is_loopback
+        or parsed.is_link_local
+        or parsed.is_multicast
+        or parsed.is_reserved
+        or str(parsed) in VIRTUAL_INTERFACE_ADDRESSES
+        or any(parsed in network for network in VIRTUAL_INTERFACE_NETWORKS)
+    ):
+        return False
+    if interface and (
+        interface == "lo"
+        or interface.startswith(VIRTUAL_INTERFACE_PREFIXES)
+    ):
+        return False
+    return True
+
+
+def detect_lan_ipv4():
+    ip_command = shutil.which("ip")
+    if ip_command:
+        try:
+            route = subprocess.run(
+                [ip_command, "-4", "route", "get", "1.1.1.1"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            route = None
+        if route and route.returncode == 0:
+            output = route.stdout.split()
+            try:
+                address = output[output.index("src") + 1]
+                interface = output[output.index("dev") + 1]
+            except (ValueError, IndexError):
+                pass
+            else:
+                if _is_usable_lan_address(address, interface):
+                    return address
+
+    for destination in ("1.1.1.1", "192.168.1.1"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.settimeout(1)
+                probe.connect((destination, 80))
+                address = probe.getsockname()[0]
+        except OSError:
+            continue
+        if _is_usable_lan_address(address):
+            return address
+    return None
+
+
+def build_game_arguments(settings, executable, game_directory, host_lan=False):
+    arguments = [
+        str(executable),
+        "+set",
+        "fs_basepath",
+        str(game_directory),
+    ]
+    if settings["resolution"] != NATIVE_RESOLUTION:
+        arguments.extend(
+            [
+                "+set",
+                "r_mode",
+                settings["resolution"],
+                "+set",
+                "r_fullscreen",
+                "1" if settings["fullscreen"] else "0",
+            ]
+        )
+    arguments.extend(
+        [
+            "+set",
+            "com_maxfps",
+            settings["fps"],
+            "+set",
+            "cg_fov_default",
+            str(settings["fov"]),
+            *GRAPHICS_QUALITIES[settings["graphics_quality"]],
+        ]
+    )
+    if settings["mod"] != NO_MOD:
+        arguments.extend(["+set", "fs_game", "mods/" + settings["mod"]])
+    if host_lan:
+        arguments.extend(
+            [
+                "+set",
+                "net_ip",
+                settings["lan_ip"],
+                "+set",
+                "g_gametype",
+                settings["mp_mode"],
+                "+set",
+                "sv_lanOnly",
+                "1",
+                "+set",
+                "onlinegame",
+                "0",
+                "+set",
+                "xblive_privatematch",
+                "1",
+                "+set",
+                "systemlink",
+                "1",
+                "+map",
+                settings["mp_map"],
+            ]
+        )
+    elif settings["connect"]:
+        arguments.extend(["+connect", settings["connect"]])
+    return arguments
 
 
 import ctypes, ctypes.util
@@ -462,7 +625,15 @@ def load_settings():
     if not isinstance(saved, dict):
         return settings, "La configuración guardada no tiene un formato válido; se usarán los valores predeterminados."
 
-    for key in ("mode", "resolution", "fps", "memory_limit", "graphics_quality"):
+    for key in (
+        "mode",
+        "resolution",
+        "fps",
+        "memory_limit",
+        "graphics_quality",
+        "mp_map",
+        "mp_mode",
+    ):
         value = saved.get(key)
         choices = {
             "mode": EXECUTABLES,
@@ -470,6 +641,8 @@ def load_settings():
             "fps": FPS_LIMITS,
             "memory_limit": MEMORY_LIMITS,
             "graphics_quality": GRAPHICS_QUALITIES,
+            "mp_map": MP_MAPS,
+            "mp_mode": MP_GAME_TYPES,
         }[key]
         valid_resolution = key == "resolution" and isinstance(value, str)
         if valid_resolution:
@@ -606,6 +779,10 @@ class T5JoolLauncher:
         self.memory_limit = tk.StringVar(value=self.settings["memory_limit"])
         self.graphics_quality = tk.StringVar(value=self.settings["graphics_quality"])
         self.connect = tk.StringVar(value=self.settings["connect"])
+        self.mp_map = tk.StringVar(value=self.settings["mp_map"])
+        self.mp_mode = tk.StringVar(value=self.settings["mp_mode"])
+        self.lan_ip = detect_lan_ipv4()
+        self.lan_connection_text = tk.StringVar()
         self.status = tk.StringVar(value="Listo")
         self.game_directory_status = tk.StringVar(value=str(GAME_DIRECTORY))
         self.mod_values = [NO_MOD]
@@ -626,8 +803,11 @@ class T5JoolLauncher:
             self.memory_limit,
             self.graphics_quality,
             self.connect,
+            self.mp_map,
+            self.mp_mode,
         ):
             variable.trace_add("write", self.schedule_save)
+        self._update_lan_connection_text()
         if GAME_DIRECTORY.is_dir():
             self.refresh_mods(GAME_DIRECTORY)
         for warning in self.startup_warnings:
@@ -637,16 +817,47 @@ class T5JoolLauncher:
                 f"Carpeta del juego no encontrada: {GAME_DIRECTORY}. "
                 "La partición NTFS ya no se monta automáticamente."
             )
+        if not self.lan_ip:
+            self.append_log("AVISO: no se pudo detectar una IPv4 LAN utilizable.")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
     def _refresh_game_directory_status(self):
         state = "DISPONIBLE" if GAME_DIRECTORY.is_dir() else "NO ENCONTRADA"
         self.game_directory_status.set(f"{state}  ·  {GAME_DIRECTORY}")
 
+    def _update_lan_connection_text(self):
+        if self.lan_ip:
+            self.lan_connection_text.set(
+                f"IP LAN: {self.lan_ip}   ·   Android: +connect {self.lan_ip}:{LAN_CONNECT_PORT}"
+            )
+        else:
+            self.lan_connection_text.set("IP LAN: no detectada")
+
+    def refresh_lan_ip(self):
+        self.lan_ip = detect_lan_ipv4()
+        self._update_lan_connection_text()
+        if self.lan_ip:
+            self.append_log(f"IP LAN detectada: {self.lan_ip}")
+        else:
+            self.append_log("AVISO: no se pudo detectar una IPv4 LAN utilizable.")
+
+    def copy_lan_connect_command(self):
+        if not self.lan_ip:
+            messagebox.showerror(
+                "IP LAN no disponible",
+                "No se detectó una dirección IPv4 LAN. Comprueba tu conexión y pulsa «Detectar IP».",
+                parent=self.root,
+            )
+            return
+        command = f"+connect {self.lan_ip}:{LAN_CONNECT_PORT}"
+        self.root.clipboard_clear()
+        self.root.clipboard_append(command)
+        self.append_log(f"Copiado para Android: {command}")
+
     def configure_style(self):
         self.root.title("T5Jool - Linux")
-        self.root.geometry("850x820")
-        self.root.minsize(740, 700)
+        self.root.geometry("850x940")
+        self.root.minsize(740, 800)
         self.root.configure(bg=BACKGROUND)
 
         style = ttk.Style(self.root)
@@ -781,6 +992,61 @@ class T5JoolLauncher:
             row=6, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
         )
 
+        lan_panel = self._card(outer, "MULTIJUGADOR LAN")
+        lan_panel.pack(fill="x", pady=(0, 12))
+        ttk.Label(lan_panel, text="Mapa MP").grid(
+            row=1, column=0, sticky="w", padx=(14, 8), pady=8
+        )
+        ttk.Combobox(
+            lan_panel,
+            textvariable=self.mp_map,
+            values=MP_MAPS,
+            state="readonly",
+            width=22,
+        ).grid(row=1, column=1, sticky="ew", padx=(0, 18), pady=8)
+        ttk.Label(lan_panel, text="Modo MP").grid(
+            row=1, column=2, sticky="w", padx=(8, 8), pady=8
+        )
+        ttk.Combobox(
+            lan_panel,
+            textvariable=self.mp_mode,
+            values=MP_GAME_TYPES,
+            state="readonly",
+            width=10,
+        ).grid(row=1, column=3, sticky="ew", padx=(0, 14), pady=8)
+        lan_panel.columnconfigure(1, weight=1)
+        lan_panel.columnconfigure(3, weight=1)
+        ttk.Label(
+            lan_panel,
+            textvariable=self.lan_connection_text,
+            style="Muted.TLabel",
+        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=14, pady=(4, 12))
+        lan_actions = tk.Frame(lan_panel, bg=PANEL)
+        lan_actions.grid(row=2, column=2, columnspan=2, sticky="e", padx=14, pady=(4, 12))
+        self.refresh_lan_button = ttk.Button(
+            lan_actions,
+            text="Detectar IP",
+            style="T5.TButton",
+            command=self.refresh_lan_ip,
+        )
+        self.refresh_lan_button.pack(side="left", padx=(0, 8))
+        self.copy_lan_button = ttk.Button(
+            lan_actions,
+            text="Copiar +connect",
+            style="T5.TButton",
+            command=self.copy_lan_connect_command,
+        )
+        self.copy_lan_button.pack(side="left")
+        self.host_lan_button = ttk.Button(
+            lan_panel,
+            text="Hostear Multijugador LAN",
+            style="Accent.TButton",
+            command=self.host_multiplayer_lan,
+        )
+        self.host_lan_button.grid(
+            row=3, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
+        )
+
         actions = tk.Frame(outer, bg=BACKGROUND)
         actions.pack(fill="x", pady=(2, 12))
         self.launch_button = ttk.Button(
@@ -818,6 +1084,9 @@ class T5JoolLauncher:
         self._bind_hover(self.update_button, "T5.TButton", "T5Hover.TButton")
         self._bind_hover(self.open_folder_button, "T5.TButton", "T5Hover.TButton")
         self._bind_hover(self.benchmark_button, "T5.TButton", "T5Hover.TButton")
+        self._bind_hover(self.refresh_lan_button, "T5.TButton", "T5Hover.TButton")
+        self._bind_hover(self.copy_lan_button, "T5.TButton", "T5Hover.TButton")
+        self._bind_hover(self.host_lan_button, "Accent.TButton", "AccentHover.TButton")
 
         log_panel = self._card(outer)
         log_panel.pack(fill="both", expand=True)
@@ -934,6 +1203,8 @@ class T5JoolLauncher:
             "memory_limit": self.memory_limit.get(),
             "graphics_quality": self.graphics_quality.get(),
             "connect": self.connect.get().strip(),
+            "mp_map": self.mp_map.get(),
+            "mp_mode": self.mp_mode.get(),
         }
 
     def save_current_settings(self):
@@ -970,6 +1241,9 @@ class T5JoolLauncher:
         self.update_button.configure(state=state)
         self.open_folder_button.configure(state=state)
         self.benchmark_button.configure(state=state)
+        self.refresh_lan_button.configure(state=state)
+        self.copy_lan_button.configure(state=state)
+        self.host_lan_button.configure(state=state)
         self.status.set(status)
 
     def run_background(self, status, action):
@@ -999,24 +1273,44 @@ class T5JoolLauncher:
             self.append_log("Proceso terminado.")
 
     def launch_game(self):
+        self._launch_game(host_lan=False)
+
+    def host_multiplayer_lan(self):
+        self._launch_game(host_lan=True)
+
+    def _launch_game(self, host_lan):
         self.save_current_settings()
         try:
             fov = int(self.fov.get())
             if not 80 <= fov <= 110:
                 raise LauncherError("El FOV debe estar entre 80 y 110.")
-            connect = validate_connect_target(self.connect.get())
+            connect = "" if host_lan else validate_connect_target(self.connect.get())
             if self.memory_limit.get() not in MEMORY_LIMITS:
                 raise LauncherError("El límite de memoria seleccionado no es válido.")
-            executable = EXECUTABLES[self.mode.get()]
+            if self.graphics_quality.get() not in GRAPHICS_QUALITIES:
+                raise LauncherError("La calidad gráfica seleccionada no es válida.")
+            parse_resolution(self.resolution.get())
+            if host_lan:
+                if self.mp_map.get() not in MP_MAPS:
+                    raise LauncherError("Selecciona un mapa multijugador válido.")
+                if self.mp_mode.get() not in MP_GAME_TYPES:
+                    raise LauncherError("Selecciona un modo multijugador válido.")
+                self.lan_ip = detect_lan_ipv4()
+                self._update_lan_connection_text()
+                if not self.lan_ip:
+                    raise LauncherError(
+                        "No se pudo detectar una IPv4 LAN utilizable. Comprueba tu conexión "
+                        "de red y pulsa «Detectar IP» para volver a intentarlo."
+                    )
+                executable = EXECUTABLES["Multijugador"]
+            else:
+                executable = EXECUTABLES[self.mode.get()]
             if not executable.is_file():
                 raise LauncherError(
                     f"No se encontró {executable}. Usa «Actualizar y recompilar» primero."
                 )
             if not shutil.which("systemd-run"):
                 raise LauncherError("No se encontró systemd-run; no se puede aplicar el límite de memoria.")
-            if self.graphics_quality.get() not in GRAPHICS_QUALITIES:
-                raise LauncherError("La calidad gráfica seleccionada no es válida.")
-            parse_resolution(self.resolution.get())
             if self.mod.get() != NO_MOD and (
                 not self.mod.get()
                 or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for char in self.mod.get())
@@ -1039,6 +1333,9 @@ class T5JoolLauncher:
             "mod": self.mod.get(),
             "memory_limit": self.memory_limit.get(),
             "graphics_quality": self.graphics_quality.get(),
+            "mp_map": self.mp_map.get(),
+            "mp_mode": self.mp_mode.get(),
+            "lan_ip": self.lan_ip or "",
         }
 
         def action(log):
@@ -1059,45 +1356,24 @@ class T5JoolLauncher:
             if memory_properties is not None:
                 memory_max, memory_high = memory_properties
                 command.extend(["-p", f"MemoryMax={memory_max}", "-p", f"MemoryHigh={memory_high}"])
-            game_arguments = [
-                str(settings["executable"]),
-                "+set",
-                "fs_basepath",
-                str(game_directory),
-            ]
-            if settings["resolution"] != NATIVE_RESOLUTION:
-                game_arguments.extend(
-                    [
-                        "+set",
-                        "r_mode",
-                        settings["resolution"],
-                        "+set",
-                        "r_fullscreen",
-                        "1" if settings["fullscreen"] else "0",
-                    ]
-                )
-            game_arguments.extend(
+            command.extend(
                 [
-                    "+set",
-                    "com_maxfps",
-                    settings["fps"],
-                    "+set",
-                    "cg_fov_default",
-                    str(settings["fov"]),
-                    *GRAPHICS_QUALITIES[settings["graphics_quality"]],
+                    "--",
+                    *build_game_arguments(
+                        settings,
+                        settings["executable"],
+                        game_directory,
+                        host_lan=host_lan,
+                    ),
                 ]
             )
-            command.extend(["--", *game_arguments])
-            if settings["mod"] != NO_MOD:
-                command.extend(["+set", "fs_game", "mods/" + settings["mod"]])
-            if settings["connect"]:
-                command.extend(["+connect", settings["connect"]])
             env = os.environ.copy()
             env["BO1_GAME_DIR"] = str(game_directory)
             env["DXVK_CONFIG_FILE"] = str(game_directory / "dxvk.conf")
             run_command(command, ROOT, env, log)
 
-        self.run_background("Iniciando juego...", action)
+        status = "Iniciando host LAN..." if host_lan else "Iniciando juego..."
+        self.run_background(status, action)
 
     def calibrate_graphics(self):
         if self.busy:

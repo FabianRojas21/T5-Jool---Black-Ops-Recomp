@@ -30,7 +30,10 @@ DXVK-native (`DXVK_NATIVE_PREFIX`, or the one from the T5Jool 0.8 build).
 The optional dark Tk launcher is available with `python3 tools/t5/launcher_linux.py`. It uses
 `~/Games/BlackOps` for game files and does not require mounting the original NTFS partition. It
 exposes game mode, resolution, fullscreen, FPS, FOV, mod, graphics quality, memory limit and direct
-IPv4 connection options. Settings are saved in `~/.config/t5jool_launcher.json`; the launcher
+IPv4 connection options. Its Multiplayer LAN panel can host a selected map and game type directly
+with `T5Jool-MP`, and displays the detected outgoing LAN IPv4 with a copyable
+`+connect <IP>:3074` command for Android clients. The selected MP map and mode are also persisted.
+Settings are saved in `~/.config/t5jool_launcher.json`; the launcher
 maintains `dxvk.conf` in the game directory for shader compilation and frame latency. Its update
 action rebases the current branch with `git pull --rebase origin main` before running
 `tools/t5/build_linux.sh`. It requires Tkinter, `xdg-open` and a running systemd user manager; the

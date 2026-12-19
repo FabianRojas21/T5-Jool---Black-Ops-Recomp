@@ -43,6 +43,14 @@ action rebases the current branch with `git pull --rebase origin main` before ru
 build action uses `DXVK_NATIVE_PREFIX` from the environment or
 `/home/xnmasterxn/dxvk-native-master/usr`.
 
+The launcher reads the active `players/config.cfg` or `players/config_mp.cfg` on startup and when
+switching modes. Changes made in the launcher are written to both files while unrelated lines are
+preserved; the in-game custom graphics profile leaves texture, shadow and antialiasing dvars alone.
+With fullscreen enabled and an explicit resolution, both config files and launch arguments receive
+the custom mode, and the launcher sends F11 once after detecting the newly started game window if it
+is not already fullscreen. The compact interface uses **Jugar**, **Red LAN** and **Avanzado** tabs,
+with launch/update/folder actions kept in the bottom bar.
+
 The resolution field accepts the listed modes or a custom `WIDTHxHEIGHT` value. Choosing
 `Nativa del juego (config.cfg)` leaves resolution and fullscreen under the game's own configuration.
 Graphics presets include low, balanced, high, extra and in-game custom settings.

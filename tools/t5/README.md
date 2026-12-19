@@ -33,6 +33,9 @@ exposes game mode, resolution, fullscreen, FPS, FOV, mod, graphics quality, memo
 IPv4 connection options. Its Multiplayer LAN panel can host a selected map and game type directly
 with `T5Jool-MP`, and displays the detected outgoing LAN IPv4 with a copyable
 `+connect <IP>:3074` command for Android clients. The selected MP map and mode are also persisted.
+For Campaign/Zombies, the launcher can enable two-controller split-screen and select which
+controller slot is used by Player 2; both settings persist in the launcher configuration and are
+not applied to Multiplayer.
 Settings are saved in `~/.config/t5jool_launcher.json`; the launcher
 maintains `dxvk.conf` in the game directory for shader compilation and frame latency. Its update
 action rebases the current branch with `git pull --rebase origin main` before running

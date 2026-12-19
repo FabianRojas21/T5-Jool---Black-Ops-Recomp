@@ -46,6 +46,8 @@ RESOLUTIONS = (
     "1920x1080",
 )
 FPS_LIMITS = ("60", "90", "120")
+FOV_MIN = 1
+FOV_MAX = 180
 MP_MAPS = (
     "mp_nuked",
     "mp_firingrange",
@@ -270,16 +272,10 @@ def build_game_arguments(settings, executable, game_directory, host_lan=False):
         str(game_directory),
     ]
     if settings["resolution"] != NATIVE_RESOLUTION:
-        arguments.extend(
-            [
-                "+set",
-                "r_mode",
-                settings["resolution"],
-                "+set",
-                "r_fullscreen",
-                "1" if settings["fullscreen"] else "0",
-            ]
-        )
+        arguments.extend(["+set", "r_fullscreen", "1" if settings["fullscreen"] else "0"])
+        arguments.extend(["+set", "r_mode", settings["resolution"]])
+        if settings["fullscreen"]:
+            arguments.extend(["+set", "r_customMode", settings["resolution"]])
     arguments.extend(
         [
             "+set",
@@ -345,7 +341,161 @@ def build_game_arguments(settings, executable, game_directory, host_lan=False):
     return arguments
 
 
-import ctypes, ctypes.util
+QUALITY_DVARS = (
+    "r_aaSamples",
+    "r_picmip_manual",
+    "r_picmip",
+    "r_picmip_bump",
+    "r_picmip_spec",
+    "sm_enable",
+    "r_vsync",
+    "r_detail",
+    "fx_marks",
+)
+
+
+def parse_fps_value(value):
+    if not isinstance(value, str) or not value.isdigit() or not 0 <= int(value) <= 1000:
+        raise LauncherError("El límite de FPS debe ser un número entre 0 y 1000.")
+    return str(int(value))
+
+
+def game_config_path(mode, game_directory=None):
+    filename = "config_mp.cfg" if mode == "Multijugador" else "config.cfg"
+    return Path(game_directory or GAME_DIRECTORY) / "players" / filename
+
+
+def read_cfg_values(path):
+    values = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return values
+    except OSError as exc:
+        raise LauncherError(f"No se pudo leer {path}: {exc}") from exc
+    for line in lines:
+        match = re.match(r'^\s*seta\s+(\S+)\s+(?:"((?:\\.|[^"])*)"|(\S+))', line)
+        if match:
+            value = match.group(2) if match.group(2) is not None else match.group(3)
+            values[match.group(1)] = re.sub(r'\\(["\\])', r'\1', value)
+    return values
+
+
+def quote_cfg_value(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def update_cfg_file(path, updates):
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        lines = existing.splitlines(keepends=True)
+        remaining = dict(updates)
+        written = set()
+        updated_lines = []
+        for line in lines:
+            match = re.match(r"^(\s*seta\s+)(\S+)(\s+)(?:\"(?:\\.|[^\"])*\"|\S+)", line)
+            if match and match.group(2) in updates:
+                key = match.group(2)
+                if key in written:
+                    continue
+                newline = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
+                updated_lines.append(
+                    f'{match.group(1)}{key}{match.group(3)}"{quote_cfg_value(updates[key])}"{newline}'
+                )
+                remaining.pop(key, None)
+                written.add(key)
+            else:
+                updated_lines.append(line)
+        if remaining:
+            if updated_lines and not updated_lines[-1].endswith(("\n", "\r")):
+                updated_lines[-1] += "\n"
+            updated_lines.extend(
+                f'seta {key} "{quote_cfg_value(value)}"\n' for key, value in remaining.items()
+            )
+        path.write_text("".join(updated_lines), encoding="utf-8")
+    except OSError as exc:
+        raise LauncherError(f"No se pudo actualizar {path}: {exc}") from exc
+
+
+def quality_from_cfg(values):
+    for label, arguments in GRAPHICS_QUALITIES.items():
+        if label == "Personalizada (dentro del juego)":
+            continue
+        expected = {
+            arguments[index + 1]: arguments[index + 2]
+            for index in range(0, len(arguments), 3)
+            if arguments[index] == "+set" and arguments[index + 1] in QUALITY_DVARS
+        }
+        if expected and all(values.get(key) == value for key, value in expected.items()):
+            return label
+    return "Personalizada (dentro del juego)"
+
+
+def settings_from_game_config(mode, game_directory=None):
+    values = read_cfg_values(game_config_path(mode, game_directory))
+    settings = {}
+    if "r_customMode" in values or "r_mode" in values:
+        settings["resolution"] = NATIVE_RESOLUTION
+    resolution = values.get("r_customMode") or values.get("r_mode")
+    if resolution:
+        try:
+            parse_resolution(resolution)
+        except LauncherError:
+            pass
+        else:
+            settings["resolution"] = resolution
+    fullscreen = values.get("r_fullscreen")
+    if fullscreen in ("0", "1"):
+        settings["fullscreen"] = fullscreen == "1"
+    fps = values.get("com_maxfps")
+    if fps is not None:
+        try:
+            settings["fps"] = parse_fps_value(fps)
+        except LauncherError:
+            pass
+    fov = values.get("cg_fov", values.get("cg_fov_default"))
+    if fov is not None:
+        try:
+            parsed_fov = int(float(fov))
+        except (TypeError, ValueError):
+            pass
+        else:
+            if FOV_MIN <= parsed_fov <= FOV_MAX:
+                settings["fov"] = parsed_fov
+    if any(key in values for key in QUALITY_DVARS):
+        settings["graphics_quality"] = quality_from_cfg(values)
+    return settings
+
+
+def config_updates_from_settings(settings):
+    updates = {
+        "r_fullscreen": "1" if settings["fullscreen"] else "0",
+        "com_maxfps": parse_fps_value(str(settings["fps"])),
+        "cg_fov": settings["fov"],
+    }
+    if settings["resolution"] != NATIVE_RESOLUTION:
+        parse_resolution(settings["resolution"])
+        updates["r_mode"] = settings["resolution"]
+        updates["r_customMode"] = settings["resolution"]
+    if settings["graphics_quality"] != "Personalizada (dentro del juego)":
+        arguments = GRAPHICS_QUALITIES[settings["graphics_quality"]]
+        updates.update(
+            {
+                arguments[index + 1]: arguments[index + 2]
+                for index in range(0, len(arguments), 3)
+                if arguments[index] == "+set" and arguments[index + 1] in QUALITY_DVARS
+            }
+        )
+    return updates
+
+
+def sync_game_config_files(settings, game_directory=None):
+    updates = config_updates_from_settings(settings)
+    for mode in ("Zombies / Campaña", "Multijugador"):
+        update_cfg_file(game_config_path(mode, game_directory), updates)
+
 
 _X_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
     lambda display, event: 0
@@ -355,22 +505,22 @@ _X_ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void
 class X11DamageMonitor:
     """Measure window repaint activity without drawing an on-screen overlay."""
 
-    def __init__(self):
-        ctypes.CDLL(ctypes.util.find_library("X11")).XSetErrorHandler(_X_ERROR_HANDLER)
+    def __init__(self, require_damage=True):
         x11_path = ctypes.util.find_library("X11")
         damage_path = ctypes.util.find_library("Xdamage")
-        if not x11_path or not damage_path:
+        if not x11_path or (require_damage and not damage_path):
             raise LauncherError("No se encontraron las bibliotecas X11/XDamage para medir fotogramas.")
         self.x11 = ctypes.CDLL(x11_path)
-        self.damage_library = ctypes.CDLL(damage_path)
+        self.x11.XSetErrorHandler(_X_ERROR_HANDLER)
+        self.damage_library = ctypes.CDLL(damage_path) if damage_path else None
         self._configure_x11()
         self.display = self.x11.XOpenDisplay(None)
         if not self.display:
             raise LauncherError("No se pudo abrir la pantalla X11 para el benchmark.")
         self.damage_event_base = ctypes.c_int()
         self.damage_error_base = ctypes.c_int()
-        if not self.damage_library.XDamageQueryExtension(
-            self.display, ctypes.byref(self.damage_event_base), ctypes.byref(self.damage_error_base)
+        if require_damage and not self.damage_library.XDamageQueryExtension(
+                self.display, ctypes.byref(self.damage_event_base), ctypes.byref(self.damage_error_base)
         ):
             self.close()
             raise LauncherError("La extensión XDamage no está disponible en esta sesión gráfica.")
@@ -425,26 +575,52 @@ class X11DamageMonitor:
         ]
         self.x11.XSendEvent.restype = ctypes.c_int
         self.x11.XFlush.argtypes = [display]
+        self.x11.XGetWindowAttributes.argtypes = [
+            display,
+            window,
+            ctypes.c_void_p,
+        ]
+        self.x11.XGetWindowAttributes.restype = ctypes.c_int
+        self.x11.XTranslateCoordinates.argtypes = [
+            display,
+            window,
+            window,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(window),
+        ]
+        self.x11.XTranslateCoordinates.restype = ctypes.c_int
+        self.x11.XDisplayWidth.argtypes = [display, ctypes.c_int]
+        self.x11.XDisplayWidth.restype = ctypes.c_int
+        self.x11.XDisplayHeight.argtypes = [display, ctypes.c_int]
+        self.x11.XDisplayHeight.restype = ctypes.c_int
+        self.x11.XKeysymToKeycode.argtypes = [display, ctypes.c_ulong]
+        self.x11.XKeysymToKeycode.restype = ctypes.c_uint
+        self.x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        self.x11.XStringToKeysym.restype = ctypes.c_ulong
         self.x11.XPending.argtypes = [display]
         self.x11.XPending.restype = ctypes.c_int
         self.x11.XNextEvent.argtypes = [display, ctypes.c_void_p]
         self.x11.XSync.argtypes = [display, ctypes.c_int]
         self.x11.XSync.restype = ctypes.c_int
-        self.damage_library.XDamageQueryExtension.argtypes = [
-            display,
-            ctypes.POINTER(ctypes.c_int),
-            ctypes.POINTER(ctypes.c_int),
-        ]
-        self.damage_library.XDamageQueryExtension.restype = ctypes.c_int
-        self.damage_library.XDamageCreate.argtypes = [display, window, ctypes.c_int]
-        self.damage_library.XDamageCreate.restype = ctypes.c_ulong
-        self.damage_library.XDamageDestroy.argtypes = [display, ctypes.c_ulong]
-        self.damage_library.XDamageSubtract.argtypes = [
-            display,
-            ctypes.c_ulong,
-            ctypes.c_ulong,
-            ctypes.c_ulong,
-        ]
+        if self.damage_library:
+            self.damage_library.XDamageQueryExtension.argtypes = [
+                display,
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int),
+            ]
+            self.damage_library.XDamageQueryExtension.restype = ctypes.c_int
+            self.damage_library.XDamageCreate.argtypes = [display, window, ctypes.c_int]
+            self.damage_library.XDamageCreate.restype = ctypes.c_ulong
+            self.damage_library.XDamageDestroy.argtypes = [display, ctypes.c_ulong]
+            self.damage_library.XDamageSubtract.argtypes = [
+                display,
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+                ctypes.c_ulong,
+            ]
 
     def close(self):
         if getattr(self, "display", None):
@@ -536,6 +712,154 @@ class X11DamageMonitor:
         if unit_name and not matches and len(titled_matches) == 1:
             return titled_matches[0]
         return None
+
+    def find_window_for_processes(self, process_ids):
+        process_ids = set(process_ids)
+        for window, pid, title in self.windows():
+            lowered_title = title.lower()
+            if (
+                pid in process_ids
+                and pid != os.getpid()
+                and "t5jool" in lowered_title
+                and title != "T5Jool - Linux"
+            ):
+                return window
+        return None
+
+    def _window_bounds_and_screen(self, window):
+        class XWindowAttributes(ctypes.Structure):
+            _fields_ = [
+                ("x", ctypes.c_int),
+                ("y", ctypes.c_int),
+                ("width", ctypes.c_int),
+                ("height", ctypes.c_int),
+                ("border_width", ctypes.c_int),
+                ("depth", ctypes.c_int),
+                ("visual", ctypes.c_void_p),
+                ("root", ctypes.c_ulong),
+                ("class", ctypes.c_int),
+                ("bit_gravity", ctypes.c_int),
+                ("win_gravity", ctypes.c_int),
+                ("backing_store", ctypes.c_int),
+                ("backing_planes", ctypes.c_ulong),
+                ("backing_pixel", ctypes.c_ulong),
+                ("save_under", ctypes.c_int),
+                ("colormap", ctypes.c_ulong),
+                ("map_installed", ctypes.c_int),
+                ("map_state", ctypes.c_int),
+                ("all_event_masks", ctypes.c_long),
+                ("your_event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long),
+                ("override_redirect", ctypes.c_int),
+                ("screen", ctypes.c_void_p),
+            ]
+
+        attributes = XWindowAttributes()
+        if not self.x11.XGetWindowAttributes(self.display, window, ctypes.byref(attributes)):
+            return None
+        root_x, root_y = ctypes.c_int(), ctypes.c_int()
+        child = ctypes.c_ulong()
+        self.x11.XTranslateCoordinates(
+            self.display,
+            window,
+            attributes.root,
+            0,
+            0,
+            ctypes.byref(root_x),
+            ctypes.byref(root_y),
+            ctypes.byref(child),
+        )
+        screen_width = self.x11.XDisplayWidth(self.display, 0)
+        screen_height = self.x11.XDisplayHeight(self.display, 0)
+        return (root_x.value, root_y.value, attributes.width, attributes.height), (
+            screen_width,
+            screen_height,
+        )
+
+    def window_is_fullscreen(self, window):
+        xprop = shutil.which("xprop")
+        if xprop:
+            result = subprocess.run(
+                [xprop, "-id", str(window), "_NET_WM_STATE"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if result.returncode == 0 and "_NET_WM_STATE_FULLSCREEN" in result.stdout:
+                return True
+        geometry = self._window_bounds_and_screen(window)
+        if geometry is None:
+            return False
+        bounds, screen = geometry
+        return bounds == (0, 0, *screen)
+
+    def send_f11(self, window):
+        xdotool = shutil.which("xdotool")
+        if xdotool:
+            result = subprocess.run(
+                [xdotool, "key", "--window", str(window), "F11"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if result.returncode == 0:
+                return
+            raise LauncherError(f"xdotool no pudo enviar F11: {result.stderr.strip()}")
+
+        keysym = self.x11.XStringToKeysym(b"F11")
+        keycode = self.x11.XKeysymToKeycode(self.display, keysym)
+        if not keycode:
+            raise LauncherError("No se pudo obtener el código de tecla X11 para F11.")
+
+        class XKeyEvent(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int),
+                ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong),
+                ("root", ctypes.c_ulong),
+                ("subwindow", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("x", ctypes.c_int),
+                ("y", ctypes.c_int),
+                ("x_root", ctypes.c_int),
+                ("y_root", ctypes.c_int),
+                ("state", ctypes.c_uint),
+                ("keycode", ctypes.c_uint),
+                ("same_screen", ctypes.c_int),
+            ]
+
+        class XEvent(ctypes.Union):
+            _fields_ = [("type", ctypes.c_int), ("key", XKeyEvent), ("pad", ctypes.c_long * 24)]
+
+        root = self.x11.XDefaultRootWindow(self.display)
+        for event_type, event_mask in ((2, 1), (3, 2)):
+            event = XEvent()
+            event.key = XKeyEvent(
+                event_type,
+                0,
+                1,
+                self.display,
+                window,
+                root,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                keycode,
+                1,
+            )
+            if not self.x11.XSendEvent(
+                self.display, window, 1, event_mask, ctypes.byref(event)
+            ):
+                raise LauncherError("No se pudo enviar el evento F11 a la ventana del juego.")
+        self.x11.XFlush(self.display)
 
     def request_close(self, window):
         class ClientMessage(ctypes.Structure):
@@ -675,19 +999,25 @@ def load_settings():
             "splitguest_controller": SPLIT_CONTROLLER_OPTIONS,
         }[key]
         valid_resolution = key == "resolution" and isinstance(value, str)
+        valid_fps = key == "fps" and isinstance(value, str)
         if valid_resolution:
             try:
                 parse_resolution(value)
             except LauncherError:
                 valid_resolution = False
-        if isinstance(value, str) and (value in choices or valid_resolution):
+        if valid_fps:
+            try:
+                parse_fps_value(value)
+            except LauncherError:
+                valid_fps = False
+        if isinstance(value, str) and (value in choices or valid_resolution or valid_fps):
             settings[key] = value
         elif key in saved:
             warnings.append(f"Se ignoró el valor inválido de «{key}» en la configuración.")
 
     try:
         fov = int(saved.get("fov", settings["fov"]))
-        if 80 <= fov <= 110:
+        if FOV_MIN <= fov <= FOV_MAX:
             settings["fov"] = fov
         elif "fov" in saved:
             warnings.append("Se ignoró el FOV inválido de la configuración.")
@@ -777,7 +1107,7 @@ def validate_connect_target(value):
     return value
 
 
-def run_command(command, cwd, env, log):
+def run_command(command, cwd, env, log, on_started=None):
     log("$ " + shlex.join(command))
     with subprocess.Popen(
         command,
@@ -790,6 +1120,8 @@ def run_command(command, cwd, env, log):
         errors="replace",
         bufsize=1,
     ) as process:
+        if on_started:
+            on_started()
         if process.stdout:
             for line in process.stdout:
                 log(line.rstrip())
@@ -825,6 +1157,8 @@ class T5JoolLauncher:
         self.game_directory_status = tk.StringVar(value=str(GAME_DIRECTORY))
         self.mod_values = [NO_MOD]
         self.save_callback = None
+        self.pending_cfg_sync = True
+        self.loading_cfg = False
         self.last_save_error = None
         self.logo_image = None
         self._refresh_game_directory_status()
@@ -832,7 +1166,6 @@ class T5JoolLauncher:
         self.configure_style()
         self.build_ui()
         for variable in (
-            self.mode,
             self.resolution,
             self.fullscreen,
             self.fps,
@@ -847,6 +1180,8 @@ class T5JoolLauncher:
             self.splitguest_controller,
         ):
             variable.trace_add("write", self.schedule_save)
+        self.mode.trace_add("write", self.on_mode_changed)
+        self.load_active_game_config()
         self._update_lan_connection_text()
         if GAME_DIRECTORY.is_dir():
             self.refresh_mods(GAME_DIRECTORY)
@@ -864,6 +1199,32 @@ class T5JoolLauncher:
     def _refresh_game_directory_status(self):
         state = "DISPONIBLE" if GAME_DIRECTORY.is_dir() else "NO ENCONTRADA"
         self.game_directory_status.set(f"{state}  ·  {GAME_DIRECTORY}")
+
+    def load_active_game_config(self):
+        try:
+            config_settings = settings_from_game_config(self.mode.get())
+        except LauncherError as exc:
+            self.append_log(f"AVISO: {exc}")
+            return
+        self.loading_cfg = True
+        try:
+            for key, variable in (
+                ("resolution", self.resolution),
+                ("fullscreen", self.fullscreen),
+                ("fps", self.fps),
+                ("fov", self.fov),
+                ("graphics_quality", self.graphics_quality),
+            ):
+                if key in config_settings:
+                    variable.set(str(config_settings[key]) if key == "fov" else config_settings[key])
+        finally:
+            self.loading_cfg = False
+
+    def on_mode_changed(self, *_args):
+        if self.loading_cfg:
+            return
+        self.load_active_game_config()
+        self.schedule_settings_only_save()
 
     def _update_lan_connection_text(self):
         if self.lan_ip:
@@ -896,8 +1257,8 @@ class T5JoolLauncher:
 
     def configure_style(self):
         self.root.title("T5Jool - Linux")
-        self.root.geometry("850x940")
-        self.root.minsize(740, 800)
+        self.root.geometry("780x560")
+        self.root.minsize(720, 520)
         self.root.configure(bg=BACKGROUND)
 
         style = ttk.Style(self.root)
@@ -912,10 +1273,46 @@ class T5JoolLauncher:
         style.configure("TRadiobutton", background=PANEL, foreground=FOREGROUND, padding=4)
         style.map("TRadiobutton", background=[("active", PANEL)], foreground=[("disabled", MUTED)])
         style.configure("TCheckbutton", background=PANEL, foreground=FOREGROUND, padding=4)
-        style.map("TCheckbutton", background=[("active", PANEL)], foreground=[("disabled", MUTED)])
-        style.configure("TCombobox", fieldbackground="#242a34", foreground=FOREGROUND, padding=5)
-        style.map("TCombobox", fieldbackground=[("readonly", "#242a34")], foreground=[("readonly", FOREGROUND)])
+        style.configure("TCheckbutton", indicatorcolor="#242a34")
+        style.map(
+            "TCheckbutton",
+            background=[("active", PANEL)],
+            foreground=[("disabled", MUTED)],
+            indicatorcolor=[("selected", ACCENT), ("active", "#343b47")],
+        )
+        style.configure(
+            "TCombobox",
+            fieldbackground="#242a34",
+            foreground=FOREGROUND,
+            background="#292f3a",
+            arrowcolor=FOREGROUND,
+            bordercolor=PANEL_EDGE,
+            lightcolor=PANEL_EDGE,
+            darkcolor=PANEL_EDGE,
+            padding=4,
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", "#242a34"), ("focus", "#242a34")],
+            foreground=[("readonly", FOREGROUND), ("disabled", MUTED)],
+            arrowcolor=[("disabled", MUTED), ("active", "#ffffff")],
+            selectbackground=[("readonly", "#242a34")],
+            selectforeground=[("readonly", FOREGROUND)],
+        )
         style.configure("TEntry", fieldbackground="#242a34", foreground=FOREGROUND, padding=6)
+        style.configure("TNotebook", background=BACKGROUND, borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure(
+            "TNotebook.Tab",
+            background=PANEL,
+            foreground=MUTED,
+            padding=(16, 8),
+            borderwidth=0,
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", "#242a34"), ("active", "#292f3a")],
+            foreground=[("selected", FOREGROUND), ("active", FOREGROUND)],
+        )
         style.configure("T5.TButton", background="#292f3a", foreground=FOREGROUND, padding=(12, 9), borderwidth=0)
         style.map(
             "T5.TButton",
@@ -934,148 +1331,141 @@ class T5JoolLauncher:
         style.configure("AccentHover.TButton", background="#f05a49", foreground="#ffffff", padding=(16, 10), borderwidth=0)
 
     def build_ui(self):
-        outer = ttk.Frame(self.root, padding=(24, 20))
+        outer = ttk.Frame(self.root, padding=(12, 8))
         outer.pack(fill="both", expand=True)
+
         header = tk.Frame(outer, bg=BACKGROUND)
-        header.pack(fill="x", pady=(0, 18))
+        header.pack(fill="x", pady=(0, 6))
         self._load_logo()
         if self.logo_image:
-            tk.Label(header, image=self.logo_image, bg=BACKGROUND).pack(side="left", padx=(0, 16))
+            tk.Label(header, image=self.logo_image, bg=BACKGROUND).pack(side="left", padx=(0, 10))
         title_block = tk.Frame(header, bg=BACKGROUND)
         title_block.pack(side="left", fill="y", expand=True)
-        ttk.Label(title_block, text="T5JOOL", style="HeaderTitle.TLabel").pack(anchor="w", pady=(4, 2))
+        ttk.Label(title_block, text="T5JOOL", style="HeaderTitle.TLabel").pack(anchor="w")
         ttk.Label(
             title_block,
-            text="BLACK OPS  ·  LANZADOR NATIVO PARA LINUX",
+            text="BLACK OPS  ·  LANZADOR PARA LINUX",
             style="HeaderSub.TLabel",
         ).pack(anchor="w")
-        tk.Label(header, text="TACTICAL\nCONFIGURATION", bg=BACKGROUND, fg=ACCENT, justify="right",
-                 font=("TkFixedFont", 9, "bold")).pack(side="right", padx=(8, 2))
+        tk.Label(
+            header,
+            textvariable=self.game_directory_status,
+            bg=BACKGROUND,
+            fg=MUTED,
+            anchor="e",
+            font=("TkFixedFont", 8),
+        ).pack(side="right", padx=4)
 
-        mount_card = self._card(outer)
-        mount_card.pack(fill="x", pady=(0, 12))
-        tk.Label(mount_card, textvariable=self.game_directory_status, bg=PANEL, fg=MUTED, anchor="w",
-                 font=("TkFixedFont", 9)).pack(fill="x", padx=14, pady=10)
+        self.notebook = ttk.Notebook(outer)
+        self.play_tab = ttk.Frame(self.notebook, padding=14)
+        self.lan_tab = ttk.Frame(self.notebook, padding=14)
+        self.advanced_tab = ttk.Frame(self.notebook, padding=12)
+        self.notebook.add(self.play_tab, text="Jugar")
+        self.notebook.add(self.lan_tab, text="Red LAN")
+        self.notebook.add(self.advanced_tab, text="Avanzado")
+        footer = tk.Frame(outer, bg=BACKGROUND)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        self.notebook.pack(fill="both", expand=True)
 
-        mode_panel = self._card(outer, "MODO DE JUEGO")
-        mode_panel.pack(fill="x", pady=(0, 12))
+        mode_panel = self._card(self.play_tab, "MODO DE JUEGO")
+        mode_panel.pack(fill="x", pady=(0, 10))
         for column, value in enumerate(EXECUTABLES):
             ttk.Radiobutton(
-                mode_panel, text=value, value=value, variable=self.mode
-            ).grid(row=1, column=column, sticky="w", padx=(14, 28), pady=(2, 12))
+                mode_panel,
+                text=value,
+                value=value,
+                variable=self.mode,
+            ).grid(row=1, column=column, sticky="w", padx=14, pady=(2, 10))
         mode_panel.columnconfigure(1, weight=1)
 
-        options = self._card(outer, "CONFIGURACIÓN")
-        options.pack(fill="x", pady=(0, 12))
+        options = self._card(self.play_tab, "CONFIGURACIÓN DE PARTIDA")
+        options.pack(fill="x")
         for column, weight in enumerate((0, 1, 0, 1)):
             options.columnconfigure(column, weight=weight)
-        ttk.Label(options, text="Resolución").grid(row=1, column=0, sticky="w", padx=(14, 8), pady=8)
+        ttk.Label(options, text="Resolución").grid(
+            row=1, column=0, sticky="w", padx=(14, 8), pady=8
+        )
         ttk.Combobox(
             options,
             textvariable=self.resolution,
             values=RESOLUTIONS,
             state="normal",
-            width=16,
-        ).grid(row=1, column=1, sticky="ew", padx=(0, 20), pady=8)
-
-        ttk.Label(options, text="Límite de FPS").grid(row=1, column=2, sticky="w", padx=(8, 8), pady=8)
+            width=20,
+        ).grid(row=1, column=1, sticky="ew", padx=(0, 18), pady=8)
+        ttk.Label(options, text="Límite de FPS").grid(
+            row=1, column=2, sticky="w", padx=(8, 8), pady=8
+        )
         ttk.Combobox(
             options,
             textvariable=self.fps,
             values=FPS_LIMITS,
-            state="readonly",
-            width=8,
+            state="normal",
+            width=9,
         ).grid(row=1, column=3, sticky="ew", padx=(0, 14), pady=8)
-
-        ttk.Label(options, text="FOV").grid(row=2, column=0, sticky="w", padx=(14, 8), pady=8)
-        tk.Spinbox(
-            options,
-            from_=80,
-            to=110,
-            textvariable=self.fov,
-            width=10,
-            bg="#242a34",
-            fg=FOREGROUND,
-            insertbackground=FOREGROUND,
-            buttonbackground="#303744",
-            relief="flat",
-        ).grid(row=2, column=1, sticky="w", padx=(0, 20), pady=8)
-        ttk.Checkbutton(
-            options, text="Pantalla completa", variable=self.fullscreen
-        ).grid(row=2, column=2, columnspan=2, sticky="w", padx=(8, 0), pady=8)
-
-        ttk.Label(options, text="Mod").grid(row=3, column=0, sticky="w", padx=(14, 8), pady=8)
-        self.mod_picker = ttk.Combobox(
-            options, textvariable=self.mod, values=self.mod_values, state="readonly"
+        ttk.Label(options, text="Calidad gráfica").grid(
+            row=2, column=0, sticky="w", padx=(14, 8), pady=8
         )
-        self.mod_picker.grid(row=3, column=1, sticky="ew", padx=(0, 20), pady=8)
-        ttk.Label(options, text="Límite de RAM").grid(row=3, column=2, sticky="w", padx=(8, 8), pady=8)
-        ttk.Combobox(
-            options,
-            textvariable=self.memory_limit,
-            values=tuple(MEMORY_LIMITS),
-            state="readonly",
-        ).grid(row=3, column=3, sticky="ew", padx=(0, 14), pady=8)
-
-        ttk.Label(options, text="Calidad gráfica").grid(row=4, column=0, sticky="w", padx=(14, 8), pady=8)
         ttk.Combobox(
             options,
             textvariable=self.graphics_quality,
             values=tuple(GRAPHICS_QUALITIES),
             state="readonly",
-        ).grid(row=4, column=1, columnspan=3, sticky="ew", padx=(0, 14), pady=8)
-
-        ttk.Label(options, text="Conexión directa LAN  ·  IPv4 o IPv4:puerto").grid(
-            row=5, column=0, columnspan=4, sticky="w", padx=14, pady=(10, 4)
-        )
-        ttk.Entry(options, textvariable=self.connect).grid(
-            row=6, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
-        )
-
+        ).grid(row=2, column=1, columnspan=3, sticky="ew", padx=(0, 14), pady=8)
+        ttk.Checkbutton(
+            options,
+            text="Pantalla completa",
+            variable=self.fullscreen,
+        ).grid(row=3, column=0, columnspan=2, sticky="w", padx=10, pady=8)
         ttk.Checkbutton(
             options,
             text="Pantalla dividida en Zombies (2 mandos)",
             variable=self.split_screen,
-        ).grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 12))
+        ).grid(row=4, column=0, columnspan=2, sticky="w", padx=10, pady=8)
+        ttk.Label(options, text="Slot del Jugador 2").grid(
+            row=4, column=2, sticky="e", padx=(4, 8), pady=8
+        )
         ttk.Combobox(
             options,
             textvariable=self.splitguest_controller,
             values=tuple(SPLIT_CONTROLLER_OPTIONS),
             state="readonly",
-            width=22,
-        ).grid(row=7, column=2, columnspan=2, sticky="e", padx=14, pady=(0, 12))
+            width=21,
+        ).grid(row=4, column=3, sticky="ew", padx=(0, 14), pady=8)
 
-        lan_panel = self._card(outer, "MULTIJUGADOR LAN")
-        lan_panel.pack(fill="x", pady=(0, 12))
-        ttk.Label(lan_panel, text="Mapa MP").grid(
-            row=1, column=0, sticky="w", padx=(14, 8), pady=8
+        ttk.Label(
+            self.lan_tab,
+            text="Conexión directa LAN  ·  IPv4 o IPv4:puerto",
+        ).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 4))
+        ttk.Entry(self.lan_tab, textvariable=self.connect).grid(
+            row=1, column=0, columnspan=4, sticky="ew", pady=(0, 14)
+        )
+        ttk.Label(self.lan_tab, text="Mapa MP").grid(
+            row=2, column=0, sticky="w", padx=(0, 8), pady=6
         )
         ttk.Combobox(
-            lan_panel,
+            self.lan_tab,
             textvariable=self.mp_map,
             values=MP_MAPS,
             state="readonly",
-            width=22,
-        ).grid(row=1, column=1, sticky="ew", padx=(0, 18), pady=8)
-        ttk.Label(lan_panel, text="Modo MP").grid(
-            row=1, column=2, sticky="w", padx=(8, 8), pady=8
+        ).grid(row=2, column=1, sticky="ew", padx=(0, 18), pady=6)
+        ttk.Label(self.lan_tab, text="Modo MP").grid(
+            row=2, column=2, sticky="w", padx=(0, 8), pady=6
         )
         ttk.Combobox(
-            lan_panel,
+            self.lan_tab,
             textvariable=self.mp_mode,
             values=MP_GAME_TYPES,
             state="readonly",
             width=10,
-        ).grid(row=1, column=3, sticky="ew", padx=(0, 14), pady=8)
-        lan_panel.columnconfigure(1, weight=1)
-        lan_panel.columnconfigure(3, weight=1)
+        ).grid(row=2, column=3, sticky="ew", pady=6)
+        self.lan_tab.columnconfigure(1, weight=1)
         ttk.Label(
-            lan_panel,
+            self.lan_tab,
             textvariable=self.lan_connection_text,
             style="Muted.TLabel",
-        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=14, pady=(4, 12))
-        lan_actions = tk.Frame(lan_panel, bg=PANEL)
-        lan_actions.grid(row=2, column=2, columnspan=2, sticky="e", padx=14, pady=(4, 12))
+        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 4))
+        lan_actions = tk.Frame(self.lan_tab, bg=BACKGROUND)
+        lan_actions.grid(row=3, column=2, columnspan=2, sticky="e", pady=(12, 4))
         self.refresh_lan_button = ttk.Button(
             lan_actions,
             text="Detectar IP",
@@ -1091,70 +1481,78 @@ class T5JoolLauncher:
         )
         self.copy_lan_button.pack(side="left")
         self.host_lan_button = ttk.Button(
-            lan_panel,
+            self.lan_tab,
             text="Hostear Multijugador LAN",
             style="Accent.TButton",
             command=self.host_multiplayer_lan,
         )
         self.host_lan_button.grid(
-            row=3, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
+            row=4, column=0, columnspan=4, sticky="ew", pady=(16, 0)
         )
 
-        actions = tk.Frame(outer, bg=BACKGROUND)
-        actions.pack(fill="x", pady=(2, 12))
-        self.launch_button = ttk.Button(
-            actions,
-            text="▶  INICIAR JUEGO",
-            style="Accent.TButton",
-            command=self.launch_game,
+        advanced_options = ttk.Frame(self.advanced_tab)
+        advanced_options.pack(fill="x", pady=(0, 8))
+        for column in range(6):
+            advanced_options.columnconfigure(column, weight=1 if column in (1, 3, 5) else 0)
+        ttk.Label(advanced_options, text="FOV").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        tk.Spinbox(
+            advanced_options,
+            from_=FOV_MIN,
+            to=FOV_MAX,
+            textvariable=self.fov,
+            width=7,
+            bg="#242a34",
+            fg=FOREGROUND,
+            insertbackground=FOREGROUND,
+            buttonbackground="#303744",
+            relief="flat",
+        ).grid(row=0, column=1, sticky="ew", padx=(0, 16))
+        ttk.Label(advanced_options, text="Mod").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        self.mod_picker = ttk.Combobox(
+            advanced_options,
+            textvariable=self.mod,
+            values=self.mod_values,
+            state="readonly",
         )
-        self.launch_button.pack(side="left")
-        self.update_button = ttk.Button(
-            actions,
-            text="Actualizar y recompilar",
-            style="T5.TButton",
-            command=self.update_and_build,
+        self.mod_picker.grid(row=0, column=3, sticky="ew", padx=(0, 16))
+        ttk.Label(advanced_options, text="Límite de RAM").grid(
+            row=0, column=4, sticky="w", padx=(0, 6)
         )
-        self.update_button.pack(side="left", padx=(10, 0))
-        self.open_folder_button = ttk.Button(
-            actions,
-            text="Abrir carpeta del juego",
-            style="T5.TButton",
-            command=self.open_game_folder,
-        )
-        self.open_folder_button.pack(side="left", padx=(10, 0))
-        ttk.Label(actions, textvariable=self.status, style="HeaderSub.TLabel").pack(side="right", padx=4)
-        benchmark_actions = tk.Frame(outer, bg=BACKGROUND)
-        benchmark_actions.pack(fill="x", pady=(0, 12))
+        ttk.Combobox(
+            advanced_options,
+            textvariable=self.memory_limit,
+            values=tuple(MEMORY_LIMITS),
+            state="readonly",
+        ).grid(row=0, column=5, sticky="ew")
         self.benchmark_button = ttk.Button(
-            benchmark_actions,
+            self.advanced_tab,
             text="Calibrar gráficos automáticamente (45–60 FPS)",
             style="T5.TButton",
             command=self.calibrate_graphics,
         )
-        self.benchmark_button.pack(side="left")
-        self._bind_hover(self.launch_button, "Accent.TButton", "AccentHover.TButton")
-        self._bind_hover(self.update_button, "T5.TButton", "T5Hover.TButton")
-        self._bind_hover(self.open_folder_button, "T5.TButton", "T5Hover.TButton")
-        self._bind_hover(self.benchmark_button, "T5.TButton", "T5Hover.TButton")
-        self._bind_hover(self.refresh_lan_button, "T5.TButton", "T5Hover.TButton")
-        self._bind_hover(self.copy_lan_button, "T5.TButton", "T5Hover.TButton")
-        self._bind_hover(self.host_lan_button, "Accent.TButton", "AccentHover.TButton")
+        self.benchmark_button.pack(anchor="w", pady=(0, 8))
 
-        log_panel = self._card(outer)
+        log_panel = self._card(self.advanced_tab)
         log_panel.pack(fill="both", expand=True)
         log_header = tk.Frame(log_panel, bg=PANEL)
-        log_header.pack(fill="x", padx=12, pady=(8, 6))
-        tk.Label(log_header, text="CONSOLA DE PROCESOS", bg=PANEL, fg=FOREGROUND,
-                 font=("TkDefaultFont", 9, "bold")).pack(side="left")
+        log_header.pack(fill="x", padx=10, pady=(6, 4))
+        tk.Label(
+            log_header,
+            text="CONSOLA DE PROCESOS",
+            bg=PANEL,
+            fg=ACCENT,
+            font=("TkDefaultFont", 9, "bold"),
+        ).pack(side="left")
         self.clear_log_button = ttk.Button(
-            log_header, text="Limpiar consola", style="T5.TButton", command=self.clear_console
+            log_header,
+            text="Limpiar consola",
+            style="T5.TButton",
+            command=self.clear_console,
         )
         self.clear_log_button.pack(side="right")
-        self._bind_hover(self.clear_log_button, "T5.TButton", "T5Hover.TButton")
         self.output = ScrolledText(
             log_panel,
-            height=10,
+            height=8,
             bg="#0b0d11",
             fg=FOREGROUND,
             insertbackground=FOREGROUND,
@@ -1162,13 +1560,55 @@ class T5JoolLauncher:
             font=("TkFixedFont", 9),
             wrap="word",
             state="disabled",
-            padx=10,
-            pady=8,
+            padx=8,
+            pady=6,
             highlightthickness=1,
             highlightbackground=PANEL_EDGE,
             highlightcolor=ACCENT,
         )
-        self.output.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.output.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        self.launch_button = ttk.Button(
+            footer,
+            text="▶  Iniciar juego",
+            style="Accent.TButton",
+            command=self.launch_game,
+        )
+        self.launch_button.pack(side="left")
+        self.update_button = ttk.Button(
+            footer,
+            text="Actualizar y recompilar",
+            style="T5.TButton",
+            command=self.update_and_build,
+        )
+        self.update_button.pack(side="left", padx=(8, 0))
+        self.open_folder_button = ttk.Button(
+            footer,
+            text="Abrir carpeta del juego",
+            style="T5.TButton",
+            command=self.open_game_folder,
+        )
+        self.open_folder_button.pack(side="left", padx=(8, 0))
+        self.status_label = ttk.Label(
+            footer,
+            textvariable=self.status,
+            style="HeaderSub.TLabel",
+        )
+        self.status_label.pack(
+            side="right",
+            padx=4,
+        )
+        for button, normal, hover in (
+            (self.launch_button, "Accent.TButton", "AccentHover.TButton"),
+            (self.update_button, "T5.TButton", "T5Hover.TButton"),
+            (self.open_folder_button, "T5.TButton", "T5Hover.TButton"),
+            (self.benchmark_button, "T5.TButton", "T5Hover.TButton"),
+            (self.refresh_lan_button, "T5.TButton", "T5Hover.TButton"),
+            (self.copy_lan_button, "T5.TButton", "T5Hover.TButton"),
+            (self.host_lan_button, "Accent.TButton", "AccentHover.TButton"),
+            (self.clear_log_button, "T5.TButton", "T5Hover.TButton"),
+        ):
+            self._bind_hover(button, normal, hover)
 
     def _card(self, parent, title=None):
         card = tk.Frame(
@@ -1233,13 +1673,24 @@ class T5JoolLauncher:
             self.mod_picker.configure(values=mods)
 
     def schedule_save(self, *_args):
+        if self.loading_cfg:
+            return
         if self.save_callback is not None:
             self.root.after_cancel(self.save_callback)
+        self.pending_cfg_sync = True
+        self.save_callback = self.root.after(450, self.save_scheduled_settings)
+
+    def schedule_settings_only_save(self):
+        if self.save_callback is not None:
+            self.root.after_cancel(self.save_callback)
+        self.pending_cfg_sync = False
         self.save_callback = self.root.after(450, self.save_scheduled_settings)
 
     def save_scheduled_settings(self):
         self.save_callback = None
-        self.save_current_settings()
+        sync_cfg = self.pending_cfg_sync
+        self.pending_cfg_sync = True
+        self.save_current_settings(sync_game_config=sync_cfg)
 
     def current_settings(self):
         try:
@@ -1248,9 +1699,9 @@ class T5JoolLauncher:
             fov = DEFAULT_SETTINGS["fov"]
         return {
             "mode": self.mode.get(),
-            "resolution": self.resolution.get(),
-            "fps": self.fps.get(),
-            "fov": min(110, max(80, fov)),
+            "resolution": self.resolution.get().strip(),
+            "fps": self.fps.get().strip(),
+            "fov": min(FOV_MAX, max(FOV_MIN, fov)),
             "fullscreen": self.fullscreen.get(),
             "mod": self.mod.get(),
             "memory_limit": self.memory_limit.get(),
@@ -1262,17 +1713,23 @@ class T5JoolLauncher:
             "splitguest_controller": self.splitguest_controller.get(),
         }
 
-    def save_current_settings(self):
+    def save_current_settings(self, sync_game_config=True):
         if self.save_callback is not None:
             self.root.after_cancel(self.save_callback)
             self.save_callback = None
         try:
             self.settings = self.current_settings()
             save_settings(self.settings)
+            if sync_game_config:
+                sync_game_config_files(self.settings)
             self.last_save_error = None
             return True
-        except OSError as exc:
-            message = f"No se pudo guardar {CONFIG_PATH}: {exc}"
+        except (OSError, LauncherError) as exc:
+            message = (
+                str(exc)
+                if isinstance(exc, LauncherError)
+                else f"No se pudo guardar {CONFIG_PATH}: {exc}"
+            )
             if message != self.last_save_error:
                 self.append_log("ERROR: " + message)
                 self.last_save_error = message
@@ -1334,11 +1791,11 @@ class T5JoolLauncher:
         self._launch_game(host_lan=True)
 
     def _launch_game(self, host_lan):
-        self.save_current_settings()
         try:
             fov = int(self.fov.get())
-            if not 80 <= fov <= 110:
-                raise LauncherError("El FOV debe estar entre 80 y 110.")
+            if not FOV_MIN <= fov <= FOV_MAX:
+                raise LauncherError(f"El FOV debe estar entre {FOV_MIN} y {FOV_MAX}.")
+            fps = parse_fps_value(self.fps.get().strip())
             connect = "" if host_lan else validate_connect_target(self.connect.get())
             if self.memory_limit.get() not in MEMORY_LIMITS:
                 raise LauncherError("El límite de memoria seleccionado no es válido.")
@@ -1377,14 +1834,21 @@ class T5JoolLauncher:
             messagebox.showerror("Opciones inválidas", str(exc), parent=self.root)
             return
 
+        if not self.save_current_settings(sync_game_config=True):
+            messagebox.showerror(
+                "No se pudo guardar la configuración",
+                "No se pudieron guardar los ajustes en los archivos cfg. Revisa la consola antes de iniciar.",
+                parent=self.root,
+            )
+            return
         if self.save_callback is not None:
             self.root.after_cancel(self.save_callback)
             self.save_callback = None
         settings = {
             "executable": executable,
-            "resolution": self.resolution.get(),
+            "resolution": self.resolution.get().strip(),
             "fullscreen": self.fullscreen.get(),
-            "fps": self.fps.get(),
+            "fps": fps,
             "fov": fov,
             "connect": connect,
             "mod": self.mod.get(),
@@ -1430,10 +1894,48 @@ class T5JoolLauncher:
             env = os.environ.copy()
             env["BO1_GAME_DIR"] = str(game_directory)
             env["DXVK_CONFIG_FILE"] = str(game_directory / "dxvk.conf")
-            run_command(command, ROOT, env, log)
+            on_started = None
+            if settings["fullscreen"] and settings["resolution"] != NATIVE_RESOLUTION:
+                existing_pids = {
+                    pid for _name, pid in running_game_processes()
+                }
+                process_name = Path(settings["executable"]).name
+                on_started = lambda: threading.Thread(
+                    target=self._enable_fullscreen_after_launch,
+                    args=(process_name, existing_pids, log),
+                    daemon=True,
+                ).start()
+            run_command(command, ROOT, env, log, on_started=on_started)
 
         status = "Iniciando host LAN..." if host_lan else "Iniciando juego..."
         self.run_background(status, action)
+
+    def _enable_fullscreen_after_launch(self, process_name, existing_pids, log):
+        monitor = None
+        try:
+            monitor = X11DamageMonitor(require_damage=False)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                process_ids = {
+                    pid
+                    for name, pid in running_game_processes()
+                    if name == process_name and pid not in existing_pids
+                }
+                window = monitor.find_window_for_processes(process_ids)
+                if window is not None:
+                    if monitor.window_is_fullscreen(window):
+                        log("La ventana del juego ya ocupa el monitor completo.")
+                    else:
+                        monitor.send_f11(window)
+                        log("Se envió F11 automáticamente para activar pantalla completa.")
+                    return
+                time.sleep(0.4)
+            log("No se encontró la ventana del juego para activar pantalla completa automáticamente.")
+        except (LauncherError, OSError, subprocess.SubprocessError) as exc:
+            log(f"No se pudo activar pantalla completa automáticamente: {exc}")
+        finally:
+            if monitor is not None:
+                monitor.close()
 
     def calibrate_graphics(self):
         if self.busy:

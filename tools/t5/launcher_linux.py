@@ -64,6 +64,10 @@ MP_MAPS = (
 )
 MP_GAME_TYPES = ("tdm", "dm", "dom", "dem", "sd", "ctf", "koth", "sab")
 LAN_CONNECT_PORT = 3074
+SPLIT_CONTROLLER_OPTIONS = {
+    "1 (segundo mando)": "1",
+    "0 (primer mando)": "0",
+}
 MEMORY_LIMITS = {
     "4.0G": ("4.0G", "3.5G"),
     "4.5G": ("4.5G", "4.0G"),
@@ -157,6 +161,8 @@ DEFAULT_SETTINGS = {
     "connect": "",
     "mp_map": "mp_nuked",
     "mp_mode": "tdm",
+    "split_screen": False,
+    "splitguest_controller": "1 (segundo mando)",
 }
 
 BACKGROUND = "#111318"
@@ -287,6 +293,28 @@ def build_game_arguments(settings, executable, game_directory, host_lan=False):
     )
     if settings["mod"] != NO_MOD:
         arguments.extend(["+set", "fs_game", "mods/" + settings["mod"]])
+    if (
+        not host_lan
+        and settings.get("mode") == "Zombies / Campaña"
+        and settings.get("split_screen", False)
+    ):
+        controller = SPLIT_CONTROLLER_OPTIONS[settings["splitguest_controller"]]
+        arguments.extend(
+            [
+                "+set",
+                "bo1_splitscreen",
+                "1",
+                "+set",
+                "splitguest_view",
+                "1",
+                "+set",
+                "gpad_enabled",
+                "1",
+                "+set",
+                "splitguest_controller",
+                controller,
+            ]
+        )
     if host_lan:
         arguments.extend(
             [
@@ -633,6 +661,7 @@ def load_settings():
         "graphics_quality",
         "mp_map",
         "mp_mode",
+        "splitguest_controller",
     ):
         value = saved.get(key)
         choices = {
@@ -643,6 +672,7 @@ def load_settings():
             "graphics_quality": GRAPHICS_QUALITIES,
             "mp_map": MP_MAPS,
             "mp_mode": MP_GAME_TYPES,
+            "splitguest_controller": SPLIT_CONTROLLER_OPTIONS,
         }[key]
         valid_resolution = key == "resolution" and isinstance(value, str)
         if valid_resolution:
@@ -669,6 +699,10 @@ def load_settings():
         settings["fullscreen"] = saved["fullscreen"]
     elif "fullscreen" in saved:
         warnings.append("Se ignoró el valor inválido de «fullscreen» en la configuración.")
+    if isinstance(saved.get("split_screen"), bool):
+        settings["split_screen"] = saved["split_screen"]
+    elif "split_screen" in saved:
+        warnings.append("Se ignoró el valor inválido de «split_screen» en la configuración.")
     if isinstance(saved.get("mod"), str):
         settings["mod"] = saved["mod"]
     elif "mod" in saved:
@@ -781,6 +815,10 @@ class T5JoolLauncher:
         self.connect = tk.StringVar(value=self.settings["connect"])
         self.mp_map = tk.StringVar(value=self.settings["mp_map"])
         self.mp_mode = tk.StringVar(value=self.settings["mp_mode"])
+        self.split_screen = tk.BooleanVar(value=self.settings["split_screen"])
+        self.splitguest_controller = tk.StringVar(
+            value=self.settings["splitguest_controller"]
+        )
         self.lan_ip = detect_lan_ipv4()
         self.lan_connection_text = tk.StringVar()
         self.status = tk.StringVar(value="Listo")
@@ -805,6 +843,8 @@ class T5JoolLauncher:
             self.connect,
             self.mp_map,
             self.mp_mode,
+            self.split_screen,
+            self.splitguest_controller,
         ):
             variable.trace_add("write", self.schedule_save)
         self._update_lan_connection_text()
@@ -991,6 +1031,19 @@ class T5JoolLauncher:
         ttk.Entry(options, textvariable=self.connect).grid(
             row=6, column=0, columnspan=4, sticky="ew", padx=14, pady=(0, 14)
         )
+
+        ttk.Checkbutton(
+            options,
+            text="Pantalla dividida en Zombies (2 mandos)",
+            variable=self.split_screen,
+        ).grid(row=7, column=0, columnspan=2, sticky="w", padx=14, pady=(0, 12))
+        ttk.Combobox(
+            options,
+            textvariable=self.splitguest_controller,
+            values=tuple(SPLIT_CONTROLLER_OPTIONS),
+            state="readonly",
+            width=22,
+        ).grid(row=7, column=2, columnspan=2, sticky="e", padx=14, pady=(0, 12))
 
         lan_panel = self._card(outer, "MULTIJUGADOR LAN")
         lan_panel.pack(fill="x", pady=(0, 12))
@@ -1205,6 +1258,8 @@ class T5JoolLauncher:
             "connect": self.connect.get().strip(),
             "mp_map": self.mp_map.get(),
             "mp_mode": self.mp_mode.get(),
+            "split_screen": self.split_screen.get(),
+            "splitguest_controller": self.splitguest_controller.get(),
         }
 
     def save_current_settings(self):
@@ -1290,6 +1345,8 @@ class T5JoolLauncher:
             if self.graphics_quality.get() not in GRAPHICS_QUALITIES:
                 raise LauncherError("La calidad gráfica seleccionada no es válida.")
             parse_resolution(self.resolution.get())
+            if self.splitguest_controller.get() not in SPLIT_CONTROLLER_OPTIONS:
+                raise LauncherError("Selecciona un slot de mando válido para el Jugador 2.")
             if host_lan:
                 if self.mp_map.get() not in MP_MAPS:
                     raise LauncherError("Selecciona un mapa multijugador válido.")
@@ -1336,6 +1393,9 @@ class T5JoolLauncher:
             "mp_map": self.mp_map.get(),
             "mp_mode": self.mp_mode.get(),
             "lan_ip": self.lan_ip or "",
+            "mode": self.mode.get(),
+            "split_screen": self.split_screen.get(),
+            "splitguest_controller": self.splitguest_controller.get(),
         }
 
         def action(log):

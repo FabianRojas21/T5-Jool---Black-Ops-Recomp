@@ -3931,14 +3931,8 @@ static itemDef_s *T5_EnsureControllerMenuFocus(int localClientNum, UiContext *dc
 
 static void T5_SyncControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
-    itemDef_s *item = T5_EnsureControllerMenuFocus(localClientNum, dc, menu);
-    if (!item)
-        return;
-    const rectDef_s *rect = Window_GetRect(&item->window);
-    dc->cursor.x = rect->x + rect->w * 0.5f;
-    dc->cursor.y = rect->y + rect->h * 0.5f;
-    dc->isCursorVisible = 1;
-    Display_MouseMove(localClientNum, dc);
+    dc->isCursorVisible = 0;
+    T5_EnsureControllerMenuFocus(localClientNum, dc, menu);
 }
 #endif
 

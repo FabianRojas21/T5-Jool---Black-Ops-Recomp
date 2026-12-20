@@ -5,6 +5,8 @@ import csv
 import ctypes
 import ctypes.util
 from datetime import datetime
+import errno
+import filecmp
 import ipaddress
 import json
 import math
@@ -15,6 +17,7 @@ import shlex
 import shutil
 import socket
 import statistics
+import stat
 import subprocess
 import tempfile
 import threading
@@ -30,6 +33,7 @@ DXVK_DEFAULT = "/home/xnmasterxn/dxvk-native-master/usr"
 BUILD_SCRIPT = ROOT / "tools/t5/build_linux.sh"
 CONFIG_PATH = Path.home() / ".config" / "t5jool_launcher.json"
 BENCHMARK_LOG = Path.home() / ".config" / "t5jool_benchmark.log"
+SPANISH_VOICE_SOURCE = Path.home() / "respaldo_voces_es"
 EXECUTABLES = {
     "Zombies / Campaña": ROOT / "build-linux-sp/T5Jool",
     "Multijugador": ROOT / "build-linux-mp/T5Jool-MP",
@@ -151,6 +155,10 @@ DXVK_OPTIONS = (
     "d3d9.maxFrameLatency = 1",
 )
 NO_MOD = "Ninguno"
+VOICE_LANGUAGES = {
+    "Inglés (textos en español)": "en",
+    "Español (original)": "es",
+}
 DEFAULT_SETTINGS = {
     "mode": "Zombies / Campaña",
     "resolution": "1920x1080",
@@ -165,6 +173,7 @@ DEFAULT_SETTINGS = {
     "mp_mode": "tdm",
     "split_screen": False,
     "splitguest_controller": "1 (segundo mando)",
+    "voice_language": "Inglés (textos en español)",
 }
 
 BACKGROUND = "#111318"
@@ -181,6 +190,188 @@ class LauncherError(Exception):
 
 class BenchmarkCleanupError(LauncherError):
     pass
+
+
+def _voice_archive_files(directory):
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    try:
+        entries = sorted(directory.iterdir())
+    except OSError as exc:
+        raise LauncherError(f"No se pudo leer la carpeta de voces {directory}: {exc}") from exc
+    return [
+        path for path in entries
+        if re.fullmatch(r"localized_Spanish_iw\d{2}\.iwd", path.name)
+    ]
+
+
+def _require_regular_voice_archive(path):
+    try:
+        mode = Path(path).lstat().st_mode
+    except OSError as exc:
+        raise LauncherError(f"No se pudo inspeccionar el archivo de voces {path}: {exc}") from exc
+    if not stat.S_ISREG(mode):
+        raise LauncherError(f"El archivo de voces no es un archivo regular: {path}")
+
+
+def _voice_archives_match(first, second):
+    try:
+        return filecmp.cmp(first, second, shallow=False)
+    except OSError as exc:
+        raise LauncherError(f"No se pudieron comparar los archivos de voces: {exc}") from exc
+
+
+def _copy_voice_archive(source, destination, move=False):
+    source, destination = Path(source), Path(destination)
+    _require_regular_voice_archive(source)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        _require_regular_voice_archive(destination)
+        if not _voice_archives_match(source, destination):
+            raise LauncherError(
+                f"Ya existe un paquete de voces distinto en {destination}; "
+                "se conservaron ambos archivos."
+            )
+        return False
+
+    if move:
+        try:
+            os.link(source, destination)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise LauncherError(f"No se pudo organizar {source}: {exc}") from exc
+        else:
+            source.unlink()
+            return True
+
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent,
+            prefix=destination.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+        shutil.copy2(source, temporary_path)
+        try:
+            os.link(temporary_path, destination)
+        except FileExistsError:
+            _require_regular_voice_archive(destination)
+            if not _voice_archives_match(source, destination):
+                raise LauncherError(
+                    f"Ya existe un paquete de voces distinto en {destination}; "
+                    "se conservaron ambos archivos."
+                )
+            return False
+        if move:
+            source.unlink()
+        return True
+    except LauncherError:
+        raise
+    except OSError as exc:
+        raise LauncherError(f"No se pudo copiar u organizar {source}: {exc}") from exc
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def prepare_voice_packs(game_directory=None, spanish_source=None):
+    game_directory = Path(game_directory or GAME_DIRECTORY)
+    spanish_source = Path(spanish_source or SPANISH_VOICE_SOURCE)
+    if not game_directory.is_dir():
+        raise LauncherError(f"No se encontró la carpeta del juego: {game_directory}")
+    main_directory = game_directory / "main"
+    pack_root = game_directory / "voice_packs"
+    english_directory = pack_root / "en"
+    spanish_directory = pack_root / "es"
+    try:
+        english_directory.mkdir(parents=True, exist_ok=True)
+        spanish_directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise LauncherError(f"No se pudieron crear las carpetas de paquetes de voces: {exc}") from exc
+
+    for source in _voice_archive_files(main_directory):
+        if source.is_symlink():
+            continue
+        _copy_voice_archive(source, english_directory / source.name, move=True)
+
+    for source in _voice_archive_files(spanish_source):
+        if source.is_symlink():
+            raise LauncherError(f"El respaldo de voces debe ser un archivo regular: {source}")
+        destination = spanish_directory / source.name
+        if destination.exists() or destination.is_symlink():
+            _require_regular_voice_archive(destination)
+            continue
+        _copy_voice_archive(source, destination)
+    return english_directory, spanish_directory
+
+
+def apply_voice_language(language, game_directory=None, spanish_source=None):
+    if language not in VOICE_LANGUAGES:
+        raise LauncherError(f"El idioma de voces seleccionado no es válido: {language}")
+    game_directory = Path(game_directory or GAME_DIRECTORY)
+    main_directory = game_directory / "main"
+    english_directory, spanish_directory = prepare_voice_packs(
+        game_directory, spanish_source
+    )
+    selected_directory = {
+        "en": english_directory,
+        "es": spanish_directory,
+    }[VOICE_LANGUAGES[language]]
+    selected_archives = _voice_archive_files(selected_directory)
+    if not selected_archives:
+        raise LauncherError(f"No hay archivos de voces disponibles en {selected_directory}.")
+    for archive in selected_archives:
+        _require_regular_voice_archive(archive)
+
+    try:
+        main_directory.mkdir(parents=True, exist_ok=True)
+        existing_archives = _voice_archive_files(main_directory)
+    except OSError as exc:
+        raise LauncherError(f"No se pudo preparar la carpeta principal del juego: {exc}") from exc
+
+    for archive in existing_archives:
+        if archive.is_symlink():
+            continue
+        _require_regular_voice_archive(archive)
+        backup = english_directory / archive.name
+        if backup.exists() or backup.is_symlink():
+            _require_regular_voice_archive(backup)
+            if not _voice_archives_match(archive, backup):
+                raise LauncherError(
+                    f"{archive} no coincide con su respaldo {backup}; "
+                    "no se eliminó ni reemplazó."
+                )
+        else:
+            _copy_voice_archive(archive, backup)
+
+    staged_links = []
+    try:
+        for archive in selected_archives:
+            descriptor, temporary_name = tempfile.mkstemp(
+                dir=main_directory,
+                prefix=".t5jool-voice-",
+                suffix=".tmp",
+            )
+            os.close(descriptor)
+            link_path = Path(temporary_name)
+            link_path.unlink()
+            os.symlink(archive.resolve(), link_path)
+            staged_links.append((link_path, main_directory / archive.name))
+
+        selected_names = {archive.name for archive in selected_archives}
+        for archive in existing_archives:
+            if archive.name not in selected_names:
+                archive.unlink()
+        for staged_link, destination in staged_links:
+            os.replace(staged_link, destination)
+    except OSError as exc:
+        raise LauncherError(f"No se pudo activar el paquete de voces «{language}»: {exc}") from exc
+    finally:
+        for staged_link, _destination in staged_links:
+            staged_link.unlink(missing_ok=True)
 
 
 VIRTUAL_INTERFACE_PREFIXES = (
@@ -986,6 +1177,7 @@ def load_settings():
         "mp_map",
         "mp_mode",
         "splitguest_controller",
+        "voice_language",
     ):
         value = saved.get(key)
         choices = {
@@ -997,6 +1189,7 @@ def load_settings():
             "mp_map": MP_MAPS,
             "mp_mode": MP_GAME_TYPES,
             "splitguest_controller": SPLIT_CONTROLLER_OPTIONS,
+            "voice_language": VOICE_LANGUAGES,
         }[key]
         valid_resolution = key == "resolution" and isinstance(value, str)
         valid_fps = key == "fps" and isinstance(value, str)
@@ -1151,6 +1344,8 @@ class T5JoolLauncher:
         self.splitguest_controller = tk.StringVar(
             value=self.settings["splitguest_controller"]
         )
+        self.voice_language = tk.StringVar(value=self.settings["voice_language"])
+        self.last_applied_voice_language = None
         self.lan_ip = detect_lan_ipv4()
         self.lan_connection_text = tk.StringVar()
         self.status = tk.StringVar(value="Listo")
@@ -1180,7 +1375,15 @@ class T5JoolLauncher:
             self.splitguest_controller,
         ):
             variable.trace_add("write", self.schedule_save)
+        self.voice_language.trace_add("write", self.on_voice_language_changed)
         self.mode.trace_add("write", self.on_mode_changed)
+        try:
+            apply_voice_language(self.voice_language.get())
+        except LauncherError as exc:
+            self.append_log(f"ERROR: {exc}")
+        else:
+            self.last_applied_voice_language = self.voice_language.get()
+            self.append_log(f"Paquete de voces activo: {self.voice_language.get()}")
         self.load_active_game_config()
         self._update_lan_connection_text()
         if GAME_DIRECTORY.is_dir():
@@ -1524,6 +1727,18 @@ class T5JoolLauncher:
             values=tuple(MEMORY_LIMITS),
             state="readonly",
         ).grid(row=0, column=5, sticky="ew")
+        ttk.Label(advanced_options, text="Idioma de voces").grid(
+            row=1, column=0, sticky="w", padx=(0, 6), pady=(8, 0)
+        )
+        self.voice_language_picker = ttk.Combobox(
+            advanced_options,
+            textvariable=self.voice_language,
+            values=tuple(VOICE_LANGUAGES),
+            state="readonly",
+        )
+        self.voice_language_picker.grid(
+            row=1, column=1, columnspan=5, sticky="ew", pady=(8, 0)
+        )
         self.benchmark_button = ttk.Button(
             self.advanced_tab,
             text="Calibrar gráficos automáticamente (45–60 FPS)",
@@ -1711,7 +1926,37 @@ class T5JoolLauncher:
             "mp_mode": self.mp_mode.get(),
             "split_screen": self.split_screen.get(),
             "splitguest_controller": self.splitguest_controller.get(),
+            "voice_language": self.voice_language.get(),
         }
+
+    def on_voice_language_changed(self, *_args):
+        if self.loading_cfg:
+            return
+        language = self.voice_language.get()
+        if language not in VOICE_LANGUAGES:
+            self.append_log(f"ERROR: idioma de voces no válido: {language}")
+            return
+        previous_language = self.last_applied_voice_language
+        try:
+            apply_voice_language(language)
+            settings = self.current_settings()
+            save_settings(settings)
+            self.settings = settings
+            self.last_applied_voice_language = language
+            self.append_log(f"Paquete de voces cambiado a: {language}")
+        except (LauncherError, OSError) as exc:
+            self.append_log(f"ERROR: {exc}")
+            if previous_language:
+                if language != previous_language:
+                    try:
+                        apply_voice_language(previous_language)
+                    except LauncherError as restore_exc:
+                        self.append_log(f"ERROR al restaurar voces: {restore_exc}")
+                self.loading_cfg = True
+                try:
+                    self.voice_language.set(previous_language)
+                finally:
+                    self.loading_cfg = False
 
     def save_current_settings(self, sync_game_config=True):
         if self.save_callback is not None:
@@ -1756,6 +2001,9 @@ class T5JoolLauncher:
         self.refresh_lan_button.configure(state=state)
         self.copy_lan_button.configure(state=state)
         self.host_lan_button.configure(state=state)
+        self.voice_language_picker.configure(
+            state="disabled" if busy else "readonly"
+        )
         self.status.set(status)
 
     def run_background(self, status, action):
@@ -1860,11 +2108,14 @@ class T5JoolLauncher:
             "mode": self.mode.get(),
             "split_screen": self.split_screen.get(),
             "splitguest_controller": self.splitguest_controller.get(),
+            "voice_language": self.voice_language.get(),
         }
 
         def action(log):
             game_directory = ensure_game_directory(log)
             ensure_dxvk_config(game_directory, log)
+            apply_voice_language(settings["voice_language"], game_directory)
+            log(f"Paquete de voces activo: {settings['voice_language']}")
             if settings["mod"] != NO_MOD:
                 mod_file = game_directory / "mods" / settings["mod"] / "mod.ff"
                 if not mod_file.is_file():

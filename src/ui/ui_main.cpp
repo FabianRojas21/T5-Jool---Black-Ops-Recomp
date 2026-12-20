@@ -3836,12 +3836,8 @@ char __cdecl UI_KeyEvent_AutoJoinButtonPressed(int localClientNum, UiContext *dc
 }
 
 #ifdef KISAK_NX
-// BlackOpsMP.exe navigates menus with the keyboard arrows, the keypad arrows
-// and the mouse wheel only: Menu_HandleKey and the item handlers have no case
-// for the D-pad or the left stick's direction keys, so those fall through to
-// "default: return" and a controller can never move focus. Give the menus the
-// arrow key each direction means. A and B need nothing -- Menu_HandleKey
-// already treats K_BUTTON_A like K_ENTER and K_BUTTON_B like K_ESCAPE.
+// The UI item handlers primarily consume keyboard arrows and Enter/Escape.
+// Translate gamepad navigation keys here after the gamepad event reaches UI.
 static int NX_UI_GamepadDirectionToArrow(int key)
 {
     switch ( key )
@@ -3858,6 +3854,12 @@ static int NX_UI_GamepadDirectionToArrow(int key)
     case K_DPAD_RIGHT:
     case K_APAD_RIGHT:
         return K_RIGHTARROW;
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+    case K_BUTTON_A:
+        return K_ENTER;
+    case K_BUTTON_B:
+        return K_ESCAPE;
+#endif
 #ifndef T5_POSIX
     // Nintendo layout in menus: A (right) confirms, B (bottom) goes back. The
     // pad layer maps by position (Switch B is Xbox A), which in game keeps the

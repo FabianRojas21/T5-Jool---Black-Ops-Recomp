@@ -659,6 +659,23 @@ void __cdecl CL_GamepadButtonEvent(
         }
         if ( DevGui_IsActive() )
             return;
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+        if ( Key_IsCatcherActive(localClientNum, 16) && cls.uiStarted
+            && UI_GetActiveMenu(localClientNum) != UIMENU_SCOREBOARD
+            && (key == K_BUTTON_A || key == K_BUTTON_B
+                || key == K_DPAD_UP || key == K_DPAD_DOWN
+                || key == K_DPAD_LEFT || key == K_DPAD_RIGHT
+                || key == K_APAD_UP || key == K_APAD_DOWN
+                || key == K_APAD_LEFT || key == K_APAD_RIGHT) )
+        {
+            if ( !v15 || !CL_CheckForIgnoreDueToRepeat(localClientNum, key, keys[key].repeats, time)
+                || buttonEvent == 2 )
+            {
+                UI_KeyEvent(localClientNum, key, v15);
+            }
+            return;
+        }
+#endif
         if ( !Com_IsMenuLevel(0)
             && v14
             && zombiemode->current.enabled

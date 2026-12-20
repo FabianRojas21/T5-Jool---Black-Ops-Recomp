@@ -1,4 +1,5 @@
 #include "cg_scr_main.h"
+#include <qcommon/cm_load.h>
 #include <clientscript/cscr_stringlist.h>
 #include <clientscript/scr_const.h>
 #include <cgame_mp/cg_scr_main_mp.h>
@@ -10543,6 +10544,12 @@ void __cdecl CScr_LoadStructs()
     }
     hThread = Scr_ExecThread(SCRIPTINSTANCE_CLIENT, cg_scr_data.initstructs, 0);
     Scr_FreeThread(hThread, SCRIPTINSTANCE_CLIENT);
+    if ( !cm.mapEnts )
+    {
+        // T5Jool: joining a game on a map this install doesn't have (a DLC or mod map the host has): its clip
+        // map never loaded and reading its entities crashed. Leave with a message instead.
+        Com_Error(ERR_DROP, "This game's map isn't installed on your device (DLC or mod map), so you can't join it.");
+    }
     G_ResetEntityParsePoint();
     while ( G_ParseSpawnVars(&cg_level.spawnVar) )
     {

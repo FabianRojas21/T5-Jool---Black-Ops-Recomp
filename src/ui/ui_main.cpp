@@ -3923,7 +3923,14 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
     if (!controller)
         return;
 #endif
-    key = NX_UI_GamepadDirectionToArrow(key);
+    {
+        const int mapped = NX_UI_GamepadDirectionToArrow(key);
+        if (mapped != key)
+        {
+            key = mapped;
+            UI_GetInfo(localClientNum)->uiDC.cursor.x = -1.0f;
+        }
+    }
 #ifdef KISAK_SP
     if ( down )
         UI_NX_RequestCinematicSkip(localClientNum, key);   // ui_main_mp.cpp: load-movie skip
@@ -4074,7 +4081,12 @@ void __cdecl UI_OpenMenu(int localClientNum, const char *menuName)
         || !strcmp(menuName, "popup_downloadinginfo")
         || !strcmp(menuName, "popup_downloadingfile")
         || !strcmp(menuName, "popup_downloadingcompressedstats")
-        || !strcmp(menuName, "popup_fetchstats")))
+        || !strcmp(menuName, "popup_fetchstats")
+        || !strcmp(menuName, "popup_connectingtodw")
+        || !strcmp(menuName, "popup_connectingtodwhandler")
+        || !strcmp(menuName, "popup_connecting_dw")
+        || !strcmp(menuName, "popup_connectingtolobby")
+        || !strcmp(menuName, "popup_reconnectingtoparty")))
         return;
     int UIContextIndex; // eax
 

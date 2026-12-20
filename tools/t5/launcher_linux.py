@@ -1,3 +1,31 @@
+R_MODE_INDEX_MAP = {
+    "800x600": "0",
+    "896x672": "1",
+    "928x696": "2",
+    "960x540": "3",
+    "960x600": "4",
+    "960x720": "5",
+    "1024x576": "6",
+    "1024x768": "7",
+    "1280x720": "8",
+    "1280x800": "9",
+    "1280x960": "10",
+    "1280x1024": "11",
+    "1366x768": "12",
+    "1368x768": "12",
+    "1400x900": "13",
+    "1400x1050": "14",
+    "1440x810": "15",
+    "1600x900": "16",
+    "1680x1050": "17",
+    "1920x1080": "18",
+}
+
+
+def r_mode_index(resolution: str) -> str:
+    return R_MODE_INDEX_MAP.get(resolution, "12")
+
+
 #!/usr/bin/env python3
 """Lightweight Linux launcher for T5Jool."""
 
@@ -464,7 +492,7 @@ def build_game_arguments(settings, executable, game_directory, host_lan=False):
     ]
     if settings["resolution"] != NATIVE_RESOLUTION:
         arguments.extend(["+set", "r_fullscreen", "1" if settings["fullscreen"] else "0"])
-        arguments.extend(["+set", "r_mode", settings["resolution"]])
+        arguments.extend(["+set", "r_mode", r_mode_index(settings["resolution"])])
         if settings["fullscreen"]:
             arguments.extend(["+set", "r_customMode", settings["resolution"]])
     arguments.extend(
@@ -668,7 +696,7 @@ def config_updates_from_settings(settings):
     }
     if settings["resolution"] != NATIVE_RESOLUTION:
         parse_resolution(settings["resolution"])
-        updates["r_mode"] = settings["resolution"]
+        updates["r_mode"] = r_mode_index(settings["resolution"])
         updates["r_customMode"] = settings["resolution"]
     if settings["graphics_quality"] != "Personalizada (dentro del juego)":
         arguments = GRAPHICS_QUALITIES[settings["graphics_quality"]]

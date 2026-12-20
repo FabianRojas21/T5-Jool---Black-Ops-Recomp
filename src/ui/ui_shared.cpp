@@ -5061,6 +5061,8 @@ void T5_PatchFovOptions(menuDef_t *menu)
 
 void __cdecl Menus_Open(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
+    if (menu && T5_IsBlockedOfflinePopup(menu->window.name))
+        return;
     // MP: common_mp carries its own copies of the options menus, and loading it
     // (after the menu is up) links them over ui_mp's (DB_PostLoadXZone,
     // "Redundant asset"), which drops the rows UI_AddMenu added. They are put
@@ -5276,6 +5278,8 @@ int __cdecl Menus_OpenByName(int localClientNum, UiContext *dc, const char *p)
     p = UI_NX_ControllerMenu(p);
 #endif
     p = Directory_BrowserMenu(p);
+    if (T5_IsBlockedOfflinePopup(p))
+        return 0;
     menuDef_t *pMenu; // [esp+0h] [ebp-4h]
 
     pMenu = Menus_FindByName(dc, p);
@@ -5298,6 +5302,8 @@ int __cdecl Menus_OpenImmediateByName(int localClientNum, UiContext *dc, const c
     p = UI_NX_ControllerMenu(p);
 #endif
     p = Directory_BrowserMenu(p);
+    if (T5_IsBlockedOfflinePopup(p))
+        return 0;
     menuDef_t *pMenu; // [esp+0h] [ebp-4h]
 
     pMenu = Menus_FindByName(dc, p);

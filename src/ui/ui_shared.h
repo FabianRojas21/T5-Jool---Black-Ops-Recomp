@@ -21,6 +21,8 @@
 #define SP_UI_DIR "ui_mp/"
 #endif
 
+bool __cdecl T5_IsBlockedOfflinePopup(const char *menuName);
+
 enum language_t : __int32
 {                                       // XREF: Item_ListBox_PaintTextElem/r
                                         // Item_ListBox_LanguageScale/r

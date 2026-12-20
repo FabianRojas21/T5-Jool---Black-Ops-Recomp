@@ -1,3 +1,6 @@
+#!/usr/bin/env python3
+"""Lightweight Linux launcher for T5Jool."""
+
 R_MODE_INDEX_MAP = {
     "800x600": "0",
     "896x672": "1",
@@ -25,9 +28,6 @@ R_MODE_INDEX_MAP = {
 def r_mode_index(resolution: str) -> str:
     return R_MODE_INDEX_MAP.get(resolution, "12")
 
-
-#!/usr/bin/env python3
-"""Lightweight Linux launcher for T5Jool."""
 
 import csv
 import ctypes
@@ -1793,6 +1793,13 @@ class T5JoolLauncher:
             command=self.clear_console,
         )
         self.clear_log_button.pack(side="right")
+        self.copy_log_button = ttk.Button(
+            log_header,
+            text="Copiar consola",
+            style="T5.TButton",
+            command=self.copy_console,
+        )
+        self.copy_log_button.pack(side="right", padx=(0, 8))
         self.output = ScrolledText(
             log_panel,
             height=8,
@@ -1850,6 +1857,7 @@ class T5JoolLauncher:
             (self.copy_lan_button, "T5.TButton", "T5Hover.TButton"),
             (self.host_lan_button, "Accent.TButton", "AccentHover.TButton"),
             (self.clear_log_button, "T5.TButton", "T5Hover.TButton"),
+            (self.copy_log_button, "T5.TButton", "T5Hover.TButton"),
         ):
             self._bind_hover(button, normal, hover)
 
@@ -2013,6 +2021,23 @@ class T5JoolLauncher:
         self.output.delete("1.0", "end")
         self.output.configure(state="disabled")
 
+    def copy_console(self):
+        self.output.configure(state="normal")
+        content = self.output.get("1.0", "end-1c")
+        self.output.configure(state="disabled")
+        if not content:
+            message = "La consola está vacía"
+        else:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(content)
+            self.root.update()
+            message = "Consola copiada"
+        self.status.set(message)
+        self.root.after(
+            2500,
+            lambda: self.status.set("Listo") if self.status.get() == message else None,
+        )
+
     def append_log(self, line):
         self.output.configure(state="normal")
         self.output.insert("end", line + "\n")
@@ -2029,6 +2054,7 @@ class T5JoolLauncher:
         self.refresh_lan_button.configure(state=state)
         self.copy_lan_button.configure(state=state)
         self.host_lan_button.configure(state=state)
+        self.copy_log_button.configure(state=state)
         self.voice_language_picker.configure(
             state="disabled" if busy else "readonly"
         )

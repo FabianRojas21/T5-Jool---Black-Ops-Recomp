@@ -6,6 +6,7 @@
 - **Vulkan: no more white area in split-screen** on Mali phones. The part of the screen around the two views is now cleared to black every frame.
 
 ### Zombies
+- **LAN on a custom map: joining works when the mod folder names differ only in upper/lower case**, and the log says which mod each side runs when they don't match.
 - **Online: joining a game on a map you don't have no longer crashes** (a DLC or mod map the host has): you get a message instead.
 - **Grenades add up again**: each new round tops your grenades up to 4, as in the original game, instead of always leaving 2.
 - **Jool Menu: the round changer works again** (it said "this map has no round counter").

@@ -1086,8 +1086,12 @@ bool Directory_Join(int source, int index)
         Com_PrintWarning(14, "Directory row cannot fit this build's map/gametype fields\n");
         return true;
     }
-    if (row.mod != ModTag(Dvar_GetString("fs_game")))
+    // T5Jool: mod folder names compared without case (the same mod is often unpacked as "Zombie_X" on one
+    // phone and "zombie_x" on another), and the reason logged.
+    if (I_stricmp(row.mod.c_str(), ModTag(Dvar_GetString("fs_game")).c_str()))
     {
+        Com_PrintWarning(14, "Directory: the host runs mod '%s', this game runs '%s'\n", row.mod.c_str(),
+                         ModTag(Dvar_GetString("fs_game")).c_str());
         Dvar_SetStringByName("ui_errorMessage", UI_SafeTranslateString("OPENBLOPS_SERVER_OTHER_MOD"));
         Com_PrintWarning(14, "Directory: select the host's mod before joining\n");
         return true;

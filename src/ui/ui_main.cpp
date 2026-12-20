@@ -3876,63 +3876,65 @@ static int NX_UI_GamepadDirectionToArrow(int key)
 #endif
 
 #if defined(T5_POSIX) && !defined(KISAK_SP)
-static bool T5_IsControllerDirectionKey(int key)
+static int T5_ControllerDirectionStep(int key)
 {
     switch ( key )
     {
     case K_DPAD_UP:
-    case K_DPAD_DOWN:
-    case K_DPAD_LEFT:
-    case K_DPAD_RIGHT:
     case K_APAD_UP:
-    case K_APAD_DOWN:
+    case K_DPAD_LEFT:
     case K_APAD_LEFT:
+        return -1;
+    case K_DPAD_DOWN:
+    case K_APAD_DOWN:
+    case K_DPAD_RIGHT:
     case K_APAD_RIGHT:
-        return true;
+        return 1;
     default:
-        return false;
+        return 0;
     }
 }
 
-static itemDef_s *T5_FindControllerFocusedItem(int localClientNum, UiContext *dc, menuDef_t *menu)
+static bool T5_StepControllerMenuItem(int localClientNum, UiContext *dc, menuDef_t *menu, int step)
 {
-    if (!menu)
-        return nullptr;
-    for (int i = 0; i < menu->itemCount; ++i)
+    if (!menu || !dc || step == 0 || menu->itemCount <= 0)
+        return false;
+    int candidates[256];
+    int count = 0;
+    int current = -1;
+    for (int i = 0; i < menu->itemCount && count < 256; ++i)
     {
         itemDef_s *item = menu->items[i];
-        if (item && Item_IsVisible(localClientNum, dc->contextIndex, item)
-            && Window_HasFocus(dc->contextIndex, &item->window))
-            return item;
-    }
-    return nullptr;
-}
-
-static itemDef_s *T5_EnsureControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
-{
-    if (!menu || Menu_GetFocused(dc) != menu)
-        return nullptr;
-    itemDef_s *item = T5_FindControllerFocusedItem(localClientNum, dc, menu);
-    if (item)
-        return item;
-    for (int i = 0; i < menu->itemCount; ++i)
-    {
-        item = menu->items[i];
-        if (!item || (item->window.staticFlags & 0x100000) != 0
-            || !Item_IsVisible(localClientNum, dc->contextIndex, item))
+        if (!item || (item->window.staticFlags & 0x100000) != 0)
+            continue;
+        if (!Item_IsVisible(localClientNum, dc->contextIndex, item))
             continue;
         const rectDef_s *rect = Window_GetRect(&item->window);
-        if (Item_SetFocus(localClientNum, dc, item,
-                rect->x + rect->w * 0.5f, rect->y + rect->h * 0.5f))
-            return item;
+        if (!rect || rect->w <= 1.0f || rect->h <= 1.0f)
+            continue;
+        if (Window_HasFocus(dc->contextIndex, &item->window))
+            current = count;
+        candidates[count++] = i;
     }
-    return nullptr;
-}
-
-static void T5_SyncControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
-{
-    dc->isCursorVisible = 0;
-    T5_EnsureControllerMenuFocus(localClientNum, dc, menu);
+    if (count == 0)
+        return false;
+    for (int tries = 0; tries < count; ++tries)
+    {
+        const int pos = (current < 0)
+            ? (step > 0 ? tries : count - 1 - tries)
+            : (current + step * (tries + 1) + count * 4) % count;
+        itemDef_s *target = menu->items[candidates[pos]];
+        const rectDef_s *rect = Window_GetRect(&target->window);
+        const float cx = rect->x + rect->w * 0.5f;
+        const float cy = rect->y + rect->h * 0.5f;
+        if (Item_SetFocus(localClientNum, dc, target, cx, cy))
+        {
+            dc->cursor.x = cx;
+            dc->cursor.y = cy;
+            return true;
+        }
+    }
+    return false;
 }
 #endif
 
@@ -3955,9 +3957,9 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
     const int inputKey = key;
     const bool controller = IsGamepadKey(key);
 #if defined(T5_POSIX) && !defined(KISAK_SP)
-    const bool controllerDirection = T5_IsControllerDirectionKey(inputKey);
+    const int controllerStep = T5_ControllerDirectionStep(inputKey);
 #else
-    const bool controllerDirection = false;
+    const int controllerStep = 0;
 #endif
 #ifdef KISAK_NX
 #if defined(T5_POSIX)
@@ -4020,14 +4022,14 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
                 && Directory_HandleControllerKey(localClientNum, &uiInfo->uiDC, menu, key)))
         {
 #if defined(T5_POSIX) && !defined(KISAK_SP)
-            if (controllerDirection && down && Key_IsCatcherActive(localClientNum, 16))
-                T5_EnsureControllerMenuFocus(localClientNum, &uiInfo->uiDC, menu);
+            if (controllerStep != 0 && down && Key_IsCatcherActive(localClientNum, 16)
+                && T5_StepControllerMenuItem(localClientNum, &uiInfo->uiDC, menu, controllerStep))
+            {
+                // Focus moved directly onto the next visible item.
+            }
+            else
 #endif
             Menu_HandleKey(localClientNum, &uiInfo->uiDC, menu, key, down, inputKey);
-#if defined(T5_POSIX) && !defined(KISAK_SP)
-            if (controllerDirection && down && Key_IsCatcherActive(localClientNum, 16))
-                T5_SyncControllerMenuFocus(localClientNum, &uiInfo->uiDC, menu);
-#endif
         }
         if ( !Menu_GetFocused(&uiInfo->uiDC) )
         {

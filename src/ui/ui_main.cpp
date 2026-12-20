@@ -3875,6 +3875,73 @@ static int NX_UI_GamepadDirectionToArrow(int key)
 }
 #endif
 
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+static bool T5_IsControllerDirectionKey(int key)
+{
+    switch ( key )
+    {
+    case K_DPAD_UP:
+    case K_DPAD_DOWN:
+    case K_DPAD_LEFT:
+    case K_DPAD_RIGHT:
+    case K_APAD_UP:
+    case K_APAD_DOWN:
+    case K_APAD_LEFT:
+    case K_APAD_RIGHT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static itemDef_s *T5_FindControllerFocusedItem(int localClientNum, UiContext *dc, menuDef_t *menu)
+{
+    if (!menu)
+        return nullptr;
+    for (int i = 0; i < menu->itemCount; ++i)
+    {
+        itemDef_s *item = menu->items[i];
+        if (item && Item_IsVisible(localClientNum, dc->contextIndex, item)
+            && Window_HasFocus(dc->contextIndex, &item->window))
+            return item;
+    }
+    return nullptr;
+}
+
+static itemDef_s *T5_EnsureControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
+{
+    if (!menu || Menu_GetFocused(dc) != menu)
+        return nullptr;
+    itemDef_s *item = T5_FindControllerFocusedItem(localClientNum, dc, menu);
+    if (item)
+        return item;
+    for (int i = 0; i < menu->itemCount; ++i)
+    {
+        item = menu->items[i];
+        if (!item || (item->window.staticFlags & 0x100000) != 0
+            || !Item_IsVisible(localClientNum, dc->contextIndex, item))
+            continue;
+        const rectDef_s *rect = Window_GetRect(&item->window);
+        if (Item_SetFocus(localClientNum, dc, item,
+                rect->x + rect->w * 0.5f, rect->y + rect->h * 0.5f))
+            return item;
+    }
+    return nullptr;
+}
+
+static void T5_SyncControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
+{
+    itemDef_s *item = T5_EnsureControllerMenuFocus(localClientNum, dc, menu);
+    if (!item)
+        return;
+    const rectDef_s *rect = Window_GetRect(&item->window);
+    dc->cursor.x = rect->x + rect->w * 0.5f;
+    dc->cursor.y = rect->y + rect->h * 0.5f;
+    dc->isCursorVisible = 1;
+    Display_MouseMove(localClientNum, dc);
+}
+#endif
+
 int bypassKeyClear;
 #if defined(KISAK_NX) && defined(KISAK_SP)
 void UI_NX_RequestCinematicSkip(int localClientNum, int key);   // ui_main_mp.cpp
@@ -3893,6 +3960,11 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
     uiInfo = UI_GetInfo(localClientNum);
     const int inputKey = key;
     const bool controller = IsGamepadKey(key);
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+    const bool controllerDirection = T5_IsControllerDirectionKey(inputKey);
+#else
+    const bool controllerDirection = false;
+#endif
 #ifdef KISAK_NX
 #if defined(T5_POSIX)
     // T5Jool: keyboard, mouse and pads all work the menus; the controller hides the cursor.
@@ -3923,14 +3995,7 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
     if (!controller)
         return;
 #endif
-    {
-        const int mapped = NX_UI_GamepadDirectionToArrow(key);
-        if (mapped != key)
-        {
-            key = mapped;
-            UI_GetInfo(localClientNum)->uiDC.cursor.x = -1.0f;
-        }
-    }
+    key = NX_UI_GamepadDirectionToArrow(key);
 #ifdef KISAK_SP
     if ( down )
         UI_NX_RequestCinematicSkip(localClientNum, key);   // ui_main_mp.cpp: load-movie skip
@@ -3941,6 +4006,12 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
         menu = Menu_GetFocused(&uiInfo->uiDC);
         if ( !menu )
             goto LABEL_24;
+        if (down && (inputKey == K_BUTTON_B || inputKey == K_ESCAPE)
+            && T5_IsBlockedOfflinePopup(menu->window.name))
+        {
+            Menus_CloseAll(localClientNum, &uiInfo->uiDC);
+            return;
+        }
         if ( UI_KeysBypassMenu(localClientNum) )
             bypassKeyClear = 1;
         if ( UI_KeyEvent_CancelButtonPressed(&uiInfo->uiDC, menu, key, down) )
@@ -3953,7 +4024,17 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
                 && !UI_NX_IsServerBrowserMenu(menu)
 #endif
                 && Directory_HandleControllerKey(localClientNum, &uiInfo->uiDC, menu, key)))
+        {
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+            if (controllerDirection && down && Key_IsCatcherActive(localClientNum, 16))
+                T5_EnsureControllerMenuFocus(localClientNum, &uiInfo->uiDC, menu);
+#endif
             Menu_HandleKey(localClientNum, &uiInfo->uiDC, menu, key, down, inputKey);
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+            if (controllerDirection && down && Key_IsCatcherActive(localClientNum, 16))
+                T5_SyncControllerMenuFocus(localClientNum, &uiInfo->uiDC, menu);
+#endif
+        }
         if ( !Menu_GetFocused(&uiInfo->uiDC) )
         {
 LABEL_24:
@@ -4075,18 +4156,41 @@ void __cdecl UI_UIContext_OpenToastPopup(
     Window_RemoveDynamicFlags(contextIndex, &toastPopupMenu->window, 270336);
 }
 
+bool __cdecl T5_IsBlockedOfflinePopup(const char *menuName)
+{
+#if defined(KISAK_SP)
+    return false;
+#else
+    if (!menuName)
+        return false;
+    if (!strcmp(menuName, "connect"))
+    {
+        const connstate_t state = CL_GetLocalClientConnectionState(0);
+        return state != CA_CONNECTING && state != CA_CHALLENGING;
+    }
+    static const char *const blockedPopups[] = {
+        "popup_gettingdata",
+        "popup_downloadinginfo",
+        "popup_downloadingfile",
+        "popup_downloadingcompressedstats",
+        "popup_fetchstats",
+        "popup_connectingtodw",
+        "popup_connectingtodwhandler",
+        "popup_connecting_dw",
+        "popup_connectingtolobby",
+        "popup_reconnectingtoparty",
+        "popup_inliveconnectingtodw",
+    };
+    for (const char *blocked : blockedPopups)
+        if (!strcmp(menuName, blocked))
+            return true;
+    return false;
+#endif
+}
+
 void __cdecl UI_OpenMenu(int localClientNum, const char *menuName)
 {
-    if (menuName && (!strcmp(menuName, "popup_gettingdata")
-        || !strcmp(menuName, "popup_downloadinginfo")
-        || !strcmp(menuName, "popup_downloadingfile")
-        || !strcmp(menuName, "popup_downloadingcompressedstats")
-        || !strcmp(menuName, "popup_fetchstats")
-        || !strcmp(menuName, "popup_connectingtodw")
-        || !strcmp(menuName, "popup_connectingtodwhandler")
-        || !strcmp(menuName, "popup_connecting_dw")
-        || !strcmp(menuName, "popup_connectingtolobby")
-        || !strcmp(menuName, "popup_reconnectingtoparty")))
+    if (T5_IsBlockedOfflinePopup(menuName))
         return;
     int UIContextIndex; // eax
 

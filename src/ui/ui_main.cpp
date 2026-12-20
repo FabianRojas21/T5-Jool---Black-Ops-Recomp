@@ -3882,13 +3882,9 @@ static int T5_ControllerDirectionStep(int key)
     {
     case K_DPAD_UP:
     case K_APAD_UP:
-    case K_DPAD_LEFT:
-    case K_APAD_LEFT:
         return -1;
     case K_DPAD_DOWN:
     case K_APAD_DOWN:
-    case K_DPAD_RIGHT:
-    case K_APAD_RIGHT:
         return 1;
     default:
         return 0;

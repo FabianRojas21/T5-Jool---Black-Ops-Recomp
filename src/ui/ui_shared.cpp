@@ -9952,7 +9952,7 @@ void __cdecl Menu_PerformTransitionEffects(int localClientNum, UiContext *dc, me
 static void T5_PaintControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
 {
 #if defined(T5_POSIX) && !defined(KISAK_SP)
-    if (!menu || Menu_GetFocused(dc) != menu || dc->isCursorVisible
+    if (!menu || Menu_GetFocused(dc) != menu
         || !Key_IsCatcherActive(localClientNum, 16))
         return;
     for (int i = 0; i < menu->itemCount; ++i)
@@ -9965,8 +9965,8 @@ static void T5_PaintControllerMenuFocus(int localClientNum, UiContext *dc, menuD
         if (!rect || rect->w <= 1.0f || rect->h <= 1.0f
             || (rect->w >= 600.0f && rect->h >= 440.0f))
             continue;
-        static const float fillColor[4] = { 1.0f, 0.62f, 0.12f, 0.22f };
-        static const float borderColor[4] = { 1.0f, 0.68f, 0.16f, 0.92f };
+        static const float fillColor[4] = { 1.0f, 1.0f, 1.0f, 0.34f };
+        static const float borderColor[4] = { 1.0f, 1.0f, 1.0f, 0.95f };
         UI_FillRect(
             &scrPlaceView[localClientNum],
             rect->x,
@@ -9985,6 +9985,16 @@ static void T5_PaintControllerMenuFocus(int localClientNum, UiContext *dc, menuD
             rect->horzAlign,
             rect->vertAlign,
             1.0f,
+            borderColor);
+        const float leftBarWidth = rect->w < 3.0f ? rect->w : 3.0f;
+        UI_FillRect(
+            &scrPlaceView[localClientNum],
+            rect->x,
+            rect->y,
+            leftBarWidth,
+            rect->h,
+            rect->horzAlign,
+            rect->vertAlign,
             borderColor);
         return;
     }

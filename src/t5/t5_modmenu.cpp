@@ -234,10 +234,9 @@ void Queue(JobKind kind, int arg)
 // string id the lookup never found level.round_number ("this map has no round counter").
 unsigned LevelField(const char *name)
 {
-    const unsigned str = SL_FindString(name, SCRIPTINSTANCE_SERVER);
-    if (!str)
-        return 0;
-    const unsigned canonical = gScrCompilePub[SCRIPTINSTANCE_SERVER].canonicalStrings[str];
+    // The engine frees the canonical strings once the scripts have loaded, so canonicalStrings[] can no
+    // longer be read then: the names kept at that moment come from the Pluto API.
+    const unsigned canonical = T5_Pluto_Canonical(name);
     if (!canonical)
         return 0;
     return FindVariable(SCRIPTINSTANCE_SERVER, gScrVarPub[SCRIPTINSTANCE_SERVER].levelId, canonical);

@@ -6,6 +6,8 @@
 - **Vulkan: no more white area in split-screen** on Mali phones. The part of the screen around the two views is now cleared to black every frame.
 
 ### Zombies
+- **Grenades add up again**: each new round tops your grenades up to 4, as in the original game, instead of always leaving 2.
+- **Jool Menu: the round changer works again** (it said "this map has no round counter").
 - **Jool Menu: refilling ammo no longer crashes** when a weapon has no free ammo slot.
 - **Co-op: bleeding out no longer resets your points to 500.** A player who dies keeps their points on respawn, with the original game's small penalty and 1500-point minimum.
 

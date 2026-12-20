@@ -2623,6 +2623,11 @@ void T5_Pluto_SnapshotCanonicals(int inst)
     Com_Printf(15, "[t5] script field names: %u kept\n", (unsigned)s_canonByName.size());
 }
 
+unsigned int T5_Pluto_Canonical(const char *name)
+{
+    return Canonical(name);
+}
+
 const char *T5_Pluto_CanonicalName(unsigned int canonical)
 {
     return CanonicalName(canonical);

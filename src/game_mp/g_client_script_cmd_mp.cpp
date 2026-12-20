@@ -3344,6 +3344,18 @@ void __cdecl PlayerCmd_getFractionMaxAmmo(scr_entref_t entref)
     iWeaponIndex = G_GetWeaponIndexForName(pszWeaponName);
     if ( BG_PlayerHasWeapon(&pSelf->client->ps, iWeaponIndex) && (maxAmmo = BG_GetMaxAmmo(iWeaponIndex), maxAmmo >= 1) )
     {
+#ifdef KISAK_SP
+        // T5Jool: grenades keep their count in the clip. Counting only the ammo outside it gave 0 for them, so
+        // Zombies' end-of-round grenade top-up (2, 3 or 4 by this fraction) always set 2 instead of adding up to 4.
+        if ( BG_WeaponIsClipOnly(iWeaponIndex) && BG_GetAmmoNotInClip(&pSelf->client->ps, iWeaponIndex) < 1 )
+        {
+            const int clipSize = BG_GetClipSize(iWeaponIndex);
+            const int most = maxAmmo > clipSize ? maxAmmo : clipSize;
+            fAmmoFrac = (float)BG_GetAmmoInClip(&pSelf->client->ps, iWeaponIndex) / (float)most;
+            Scr_AddFloat(fAmmoFrac, SCRIPTINSTANCE_SERVER);
+        }
+        else
+#endif
         if ( BG_GetAmmoNotInClip(&pSelf->client->ps, iWeaponIndex) >= 1 )
         {
             fAmmoFrac = (float)BG_GetAmmoNotInClip(&pSelf->client->ps, iWeaponIndex) / (float)maxAmmo;

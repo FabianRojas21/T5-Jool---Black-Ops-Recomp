@@ -56,6 +56,8 @@ void T5_Pluto_Frame();
 const char *T5_Pluto_FunctionAt(const char *pos);
 // A canonical string (script object field and file names) as text, or 0.
 const char *T5_Pluto_CanonicalName(unsigned int canonical);
+// A script field name's canonical number (from the names kept when the server scripts finished loading)
+unsigned int T5_Pluto_Canonical(const char *name);
 // Keeps the server scripts' canonical field names before the engine frees their strings
 void T5_Pluto_SnapshotCanonicals(int inst);
 

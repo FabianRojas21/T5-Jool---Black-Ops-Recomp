@@ -9949,6 +9949,52 @@ void __cdecl Menu_PerformTransitionEffects(int localClientNum, UiContext *dc, me
     }
 }
 
+static void T5_PaintControllerMenuFocus(int localClientNum, UiContext *dc, menuDef_t *menu)
+{
+#if defined(T5_POSIX) && !defined(KISAK_SP)
+    if (!menu || Menu_GetFocused(dc) != menu || dc->isCursorVisible
+        || !Key_IsCatcherActive(localClientNum, 16))
+        return;
+    for (int i = 0; i < menu->itemCount; ++i)
+    {
+        itemDef_s *item = menu->items[i];
+        if (!item || !Item_IsVisible(localClientNum, dc->contextIndex, item)
+            || !Window_HasFocus(dc->contextIndex, &item->window))
+            continue;
+        const rectDef_s *rect = Window_GetRect(&item->window);
+        if (!rect || rect->w <= 1.0f || rect->h <= 1.0f
+            || (rect->w >= 600.0f && rect->h >= 440.0f))
+            continue;
+        static const float fillColor[4] = { 1.0f, 0.62f, 0.12f, 0.22f };
+        static const float borderColor[4] = { 1.0f, 0.68f, 0.16f, 0.92f };
+        UI_FillRect(
+            &scrPlaceView[localClientNum],
+            rect->x,
+            rect->y,
+            rect->w,
+            rect->h,
+            rect->horzAlign,
+            rect->vertAlign,
+            fillColor);
+        UI_DrawRect(
+            &scrPlaceView[localClientNum],
+            rect->x,
+            rect->y,
+            rect->w,
+            rect->h,
+            rect->horzAlign,
+            rect->vertAlign,
+            1.0f,
+            borderColor);
+        return;
+    }
+#else
+    (void)localClientNum;
+    (void)dc;
+    (void)menu;
+#endif
+}
+
 char    Menu_Paint(
                 int localClientNum,
                 UiContext *dc,
@@ -10156,6 +10202,8 @@ char    Menu_Paint(
             preview->window.rect = previewRect;
 #endif
     }
+
+    T5_PaintControllerMenuFocus(localClientNum, dc, menu);
     
     menu->window.rect.x = menu->initialRectInfo.x;
     menu->window.rect.y = menu->initialRectInfo.y;

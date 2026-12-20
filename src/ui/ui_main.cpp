@@ -3931,6 +3931,7 @@ static bool T5_StepControllerMenuItem(int localClientNum, UiContext *dc, menuDef
         {
             dc->cursor.x = cx;
             dc->cursor.y = cy;
+            dc->isCursorVisible = 0;
             return true;
         }
     }

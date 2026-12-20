@@ -54,6 +54,15 @@ with launch/update/folder actions kept in the bottom bar.
 The resolution field accepts the listed modes or a custom `WIDTHxHEIGHT` value. Choosing
 `Nativa del juego (config.cfg)` leaves resolution and fullscreen under the game's own configuration.
 Graphics presets include low, balanced, high, extra and in-game custom settings.
+The **Avanzado** tab also selects English voices with Spanish text or the original Spanish voices.
+The launcher organizes English archives from `main/` into `voice_packs/en/`, copies available
+original Spanish archives from `~/respaldo_voces_es/` into `voice_packs/es/`, and switches the
+selected archives in `main/` using symbolic links. Existing regular archives are backed up before
+replacement; conflicting files are kept and reported instead of overwritten.
+
+On Linux and Android Multiplayer, the D-pad and left stick navigate open menus, A confirms, and B
+backs out. This menu-only routing is gated by the UI catcher, so controller input continues to
+control the player normally after the menu closes.
 
 The **Calibrar gráficos automáticamente** action runs seven Zombies/Kino der Toten tests at
 different resolutions and quality presets. It uses MangoHud's hidden CSV logging when available;

@@ -644,6 +644,13 @@ bool Assert_MyHandler(const char *filename, int line, int type, const char *fmt,
         // touching the formatter again.
         printf("ASSERT (recursive) at %s:%d\n", filename, line);
         fflush(stdout);
+#ifdef T5_POSIX
+        // T5Jool: usually not recursion but another thread's assert at the same moment (a NaN that reaches
+        // both the server's bullet traces and the client's sight traces). Returning 0 trapped: a crash.
+        // Like any other non-fatal assert here, go on.
+        if ( type != 2 && !getenv("T5_ASSERT_BREAK") )
+            return 1;
+#endif
         return 0;
     }
 #ifdef T5_POSIX

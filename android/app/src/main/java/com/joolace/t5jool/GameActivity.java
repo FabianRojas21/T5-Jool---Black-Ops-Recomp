@@ -136,6 +136,65 @@ public class GameActivity extends SDLActivity {
     }
 
     /**
+     * A menu text field (server name, password, ...): a dialog with the phone's keyboard. Called from the game
+     * thread (bo1_android_edit_text), which waits until it is closed. Returns the text, or null when cancelled.
+     */
+    public String editText(final String title, final String initial, final int maxChars, final boolean password,
+                           final boolean digits) {
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        final String[] result = { null };
+        runOnUiThread(() -> {
+            try {
+                final android.widget.EditText field = new android.widget.EditText(this);
+                field.setSingleLine(true);
+                field.setText(initial != null ? initial : "");
+                field.setSelection(field.getText().length());
+                field.setFilters(new android.text.InputFilter[] {
+                    new android.text.InputFilter.LengthFilter(Math.max(1, maxChars)) });
+                int type = digits ? android.text.InputType.TYPE_CLASS_NUMBER : android.text.InputType.TYPE_CLASS_TEXT;
+                if (password)
+                    type |= digits ? android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                                   : android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                field.setInputType(type);
+                field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    | android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+                int pad = (int) (20 * getResources().getDisplayMetrics().density);
+                box.setPadding(pad, pad / 2, pad, 0);
+                box.addView(field);
+                final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                    .setTitle(title != null && !title.isEmpty() ? title : "Enter text")
+                    .setView(box)
+                    .setPositiveButton(android.R.string.ok, (d, w) -> result[0] = field.getText().toString())
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setOnDismissListener(d -> done.countDown())
+                    .create();
+                field.setOnEditorActionListener((v, action, ev) -> {
+                    if (action == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                        result[0] = field.getText().toString();
+                        dialog.dismiss();
+                        return true;
+                    }
+                    return false;
+                });
+                if (dialog.getWindow() != null)
+                    dialog.getWindow().setSoftInputMode(
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+                dialog.show();
+                field.requestFocus();
+            } catch (Throwable t) {
+                Log.w(TAG, "text field dialog: " + t);
+                done.countDown();
+            }
+        });
+        try {
+            done.await();
+        } catch (InterruptedException ignored) {
+        }
+        return result[0];
+    }
+
+    /**
      * Chiamato dal gioco (bo1_android_relaunch) prima di una nuova mappa: il motore ha bisogno di memoria sotto i 2 GB
      * in pezzi grandi, e dopo una partita e' frammentata. Il lanciatore riapre il gioco in un processo nuovo che esegue cmd.
      */

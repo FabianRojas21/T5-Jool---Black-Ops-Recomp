@@ -688,6 +688,66 @@ bool bo1_android_relaunch(const char *cmd)
     return ok;
 }
 
+// T5Jool: game text (Latin-1) to plain printable ASCII for Java: NewStringUTF aborts on invalid UTF-8
+static std::string AsciiForJava(const char *text)
+{
+    std::string out;
+    for (const unsigned char *c = (const unsigned char *)text; c && *c; ++c)
+        if (*c >= 0x20 && *c < 0x7f && *c != '^')
+            out += (char)*c;
+        else if (*c == '^' && c[1])
+            ++c;   // colour code ^N
+    return out;
+}
+
+// A menu text field (server name, password, ...): a dialog with the phone's keyboard, GameActivity.editText.
+// Blocks the game thread until it is closed. false = cancelled or not available.
+bool bo1_android_edit_text(const char *title, const char *initial, int maxChars, bool password, bool digits,
+                           char *out, size_t outSize)
+{
+    if (!out || outSize < 2)
+        return false;
+    JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+    jobject activity = env ? (jobject)SDL_AndroidGetActivity() : nullptr;
+    if (!activity)
+        return false;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID m = cls ? env->GetMethodID(cls, "editText", "(Ljava/lang/String;Ljava/lang/String;IZZ)Ljava/lang/String;")
+                      : nullptr;
+    bool ok = false;
+    if (m) {
+        jstring jtitle = env->NewStringUTF(AsciiForJava(title).c_str());
+        jstring jinit = env->NewStringUTF(AsciiForJava(initial).c_str());
+        jstring res = (jstring)env->CallObjectMethod(activity, m, jtitle, jinit, (jint)maxChars, (jboolean)password,
+                                                     (jboolean)digits);
+        if (!env->ExceptionCheck() && res) {
+            const char *utf = env->GetStringUTFChars(res, nullptr);
+            size_t n = 0;
+            const size_t limit = maxChars > 0 && (size_t)maxChars < outSize - 1 ? (size_t)maxChars : outSize - 1;
+            // printable ASCII only, and none of the characters that break a command or a config line
+            for (const unsigned char *c = (const unsigned char *)utf; utf && *c && n < limit; ++c)
+                if (*c >= 0x20 && *c < 0x7f && !strchr("\"\\;%{}", *c))
+                    out[n++] = (char)*c;
+            out[n] = 0;
+            if (utf)
+                env->ReleaseStringUTFChars(res, utf);
+            ok = true;
+        }
+        if (env->ExceptionCheck())
+            env->ExceptionClear();
+        if (res)
+            env->DeleteLocalRef(res);
+        env->DeleteLocalRef(jtitle);
+        env->DeleteLocalRef(jinit);
+    } else if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    if (cls)
+        env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return ok;
+}
+
 static volatile bool s_screenDrawn;
 void bo1_android_screen_drawn()
 {

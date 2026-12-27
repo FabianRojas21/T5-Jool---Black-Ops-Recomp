@@ -109,10 +109,21 @@ extern "C" void NX_DxvkInitThreadAffinity() {}
 extern "C" void NX_DxvkSetThreadName(const char *) {}
 
 // ------------------------------------------------------------------ the Switch's software keyboard (ui_keyboard.cpp)
-// Off the Switch the game's own on-screen keyboard menu is used; this entry (server name, password)
-// reports "no input" so the caller keeps its current text.
+// Menu text fields (server name, password, ...) ask for their text here. On Android: a dialog with the phone's
+// keyboard (GameActivity.editText). Elsewhere: "no input", so the caller keeps its current text.
 #include <ui/ui_keyboard.h>
-bool UI_NX_EditText(const UiNxTextRequest &, char *, size_t)
+#ifdef __ANDROID__
+bool bo1_android_edit_text(const char *title, const char *initial, int maxChars, bool password, bool digits,
+                           char *out, size_t outSize);   // platform/android/bo1_android.cpp
+#endif
+bool UI_NX_EditText(const UiNxTextRequest &request, char *out, size_t outSize)
 {
+#ifdef __ANDROID__
+    const bool digits = request.filter == UI_NX_TEXT_DIGITS || request.filter == UI_NX_TEXT_DECIMAL;
+    return bo1_android_edit_text(request.header ? request.header : "", request.initialText ? request.initialText : "",
+                                 request.maxChars, request.password, digits, out, outSize);
+#else
+    (void)request; (void)out; (void)outSize;
     return false;
+#endif
 }

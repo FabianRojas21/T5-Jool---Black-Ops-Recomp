@@ -4,6 +4,7 @@
 
 ### Jool Menu
 - **Aim lock** (Player page, Campaign and Zombies only): while you aim down the sights, the view turns onto the enemy nearest the crosshair. It only targets AI, never other players.
+- **See enemies through walls** (same page, Campaign and Zombies only): a box around each AI enemy, red behind a wall and yellow in sight.
 
 ### Online
 - **Join goes to the game you selected.** The server list could reorder itself while it was open (new games, LAN answers), and Join then took you to whatever game sat in that spot. If the game you picked has closed, you now get a message instead.

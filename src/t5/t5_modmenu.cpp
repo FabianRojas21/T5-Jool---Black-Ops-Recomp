@@ -36,6 +36,9 @@
 #include <clientscript/cscr_variable.h>
 #include <clientscript/cscr_vm.h>
 #include <game_mp/g_spawn_mp.h>
+#include <cgame/cg_hudelem.h>
+#include <qcommon/cm_trace.h>
+#include <server/sv_world.h>
 #endif
 
 #include <windows.h>
@@ -67,6 +70,7 @@ int s_cursor, s_giveFirst;
 bool s_infiniteAmmo;
 // T5Jool: aim lock (Campaign and Zombies only: it turns onto AI enemies, never onto players)
 bool s_aimLock;
+bool s_wallhack;   // boxes on the AI enemies, through walls (Campaign and Zombies only)
 int s_speedStep, s_timeStep, s_gravityStep;
 bool s_havePos;
 float s_pos[3], s_ang[3];
@@ -86,7 +90,7 @@ const int kGravity[] = { 800, 400, 200 };
 enum Id
 {
     GO_PLAYER = 1, GO_WEAPONS, GO_GAME, GO_VIEW, CLOSE, BACK,
-    GOD, DEMIGOD, AMMO_INF, AIM_LOCK, NOTARGET, NOCLIP, UFO, SPEED, HEAL, POINTS, POINTS_MAX,
+    GOD, DEMIGOD, AMMO_INF, AIM_LOCK, WALLHACK, NOTARGET, NOCLIP, UFO, SPEED, HEAL, POINTS, POINTS_MAX,
     REFILL, PAP, GOLD, GO_GIVE, TAKE, GIVE_PREV, GIVE_NEXT,
     KILL_ALL, FREEZE_AI, NO_SPAWN, TIMESCALE, GRAVITY,
     THIRD, SAVE_POS, LOAD_POS, CAPTURE,
@@ -283,6 +287,7 @@ void Build(gentity_s *ent)
         add("Infinite ammo", OnOff(s_infiniteAmmo), AMMO_INF);
 #ifdef KISAK_SP
         add("Aim lock (while aiming, AI only)", OnOff(s_aimLock), AIM_LOCK);
+        add("See enemies through walls (AI only)", OnOff(s_wallhack), WALLHACK);
 #endif
         add("No target (enemies ignore you)", OnOff(ent->flags & 4), NOTARGET);
         add("Noclip (fly through walls)", OnOff(ent->client->flags & 1), NOCLIP);
@@ -470,6 +475,7 @@ void Activate(gentity_s *ent, int id, int dir)
     case UFO: ent->client->flags ^= 2; return;
     case AMMO_INF: s_infiniteAmmo = !s_infiniteAmmo; return;
     case AIM_LOCK: s_aimLock = !s_aimLock; return;
+    case WALLHACK: s_wallhack = !s_wallhack; return;
     case SPEED:
         s_speedStep = (s_speedStep + (dir < 0 ? 2 : 1)) % 3;
         Dvar_SetIntByName("g_speed", kSpeeds[s_speedStep]);
@@ -724,6 +730,47 @@ void T5_ModMenu_Draw(int localClientNum, float W, float H, bool touchButton)
     if (!font)
         font = R_RegisterFont("fonts/normalFont", 0);
     Material *white = Material_RegisterHandle((char *)"white", 0);
+#ifdef KISAK_SP
+    if (ent && s_wallhack)
+    {
+        // A box around each AI enemy within 3000 units, drawn over everything: red behind a wall, yellow in sight.
+        // Read from the server's entities: this game is the host (HostPlayer), so they are in this process.
+        const cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+        const float thick = 2.0f * (H / 720.0f);
+        for (int i = 0; i < level.num_entities; ++i)
+        {
+            const gentity_s *e = &g_entities[i];
+            if (!e->r.inuse || e->s.eType != ET_ACTOR || e->health <= 0 || (e->sentient && e->sentient->eTeam == TEAM_ALLIES))
+                continue;
+            float feet[3] = { e->r.currentOrigin[0], e->r.currentOrigin[1], e->r.currentOrigin[2] };
+            float head[3] = { feet[0], feet[1], feet[2] + (e->r.maxs[2] > 8.0f ? e->r.maxs[2] : 64.0f) };
+            const float dx = feet[0] - cgameGlob->refdef.vieworg[0], dy = feet[1] - cgameGlob->refdef.vieworg[1];
+            if (dx * dx + dy * dy > 3000.0f * 3000.0f)
+                continue;
+            float proj[3];
+            GetViewAxisProjections(cgameGlob->refdef.vieworg, cgameGlob->refdef.viewaxis, head, proj);
+            if (proj[0] <= 1.0f)
+                continue;   // behind the view
+            float a[2], b[2];
+            WorldPosToScreenPos(localClientNum, head, a);
+            WorldPosToScreenPos(localClientNum, feet, b);
+            const float h = b[1] - a[1];
+            if (h < 4.0f)
+                continue;
+            const float w = h * 0.45f, x = a[0] - w * 0.5f, y = a[1];
+            trace_t tr;
+            const float eye[3] = { cgameGlob->refdef.vieworg[0], cgameGlob->refdef.vieworg[1], cgameGlob->refdef.vieworg[2] };
+            const float mid[3] = { feet[0], feet[1], (feet[2] + head[2]) * 0.5f };
+            G_LocationalTrace(&tr, eye, mid, ent->s.number, 0x801803, nullptr, nullptr);
+            const bool seen = tr.fraction >= 0.99f || Trace_GetEntityHitId(&tr) == (unsigned)i;
+            const float col[4] = { 1.0f, seen ? 0.85f : 0.15f, 0.1f, 0.9f };
+            R_AddCmdDrawStretchPic(x, y, w, thick, 0, 0, 1, 1, col, white);
+            R_AddCmdDrawStretchPic(x, y + h - thick, w, thick, 0, 0, 1, 1, col, white);
+            R_AddCmdDrawStretchPic(x, y, thick, h, 0, 0, 1, 1, col, white);
+            R_AddCmdDrawStretchPic(x + w - thick, y, thick, h, 0, 0, 1, 1, col, white);
+        }
+    }
+#endif
     const float u = H / 720.0f;
     const float sc = 0.9f * u;
     const float textH = 24.0f * u;

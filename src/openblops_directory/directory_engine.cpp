@@ -162,6 +162,28 @@ const Row &MergedRow(size_t i)
         return lanGames[merged[i].row].row;
     return dirClients[merged[i].dir]->Rows()[merged[i].row];
 }
+// T5Jool: the rows the server list shows, by identity. The merged list is rebuilt whenever a directory
+// page or a LAN answer arrives, so its order can change between drawing the list and pressing Join: the
+// shown index then picked another game. Join and the password prompt map the shown row back by this key.
+std::vector<std::string> shownKeys;
+size_t MergedCount();
+std::string MergedKey(size_t i)
+{
+    if (merged[i].dir == kLan)
+        return "lan:" + lanGames[merged[i].row].address.Text();
+    return std::to_string(merged[i].dir) + ":" + MergedRow(i).id;
+}
+// The merged index of the row shown at `index`, or -1 when that game is no longer listed.
+int ShownToMerged(int index)
+{
+    const size_t count = MergedCount();
+    if (index < 0 || (size_t)index >= shownKeys.size())
+        return -1;
+    for (size_t i = 0; i < count; ++i)
+        if (MergedKey(i) == shownKeys[index])
+            return (int)i;
+    return -1;
+}
 size_t MergedCount()
 {
     Merge();
@@ -333,9 +355,11 @@ void UpdateRows()
         return;
     lastRevision = RevisionSum();
     cls.numunrankedservers = (int)MergedCount();
+    shownKeys.clear();
     for (int i = 0; i < cls.numunrankedservers; ++i)
     {
         const Row &r = MergedRow(i);
+        shownKeys.push_back(MergedKey(i));
         auto &s = cls.unrankedServers[i];
         s = {};
         s.adr.type = NA_BAD;
@@ -1040,7 +1064,9 @@ void Directory_ConnectionStarted(const char *address)
 // changes must not redirect the entered password to another game host.
 bool Directory_PromptJoinPassword(int source, int index)
 {
-    if (!Directory_IsRow(source, index) || !MergedRow(index).password) return false;
+    if (!Directory_IsRow(source, index)) return false;
+    index = ShownToMerged(index);   // T5Jool: the game that was shown, wherever it is in the list now
+    if (index < 0 || !MergedRow(index).password) return false;
     // The ID is per directory; the directory number keeps it unique.
     passwordJoinId = std::to_string(merged[index].dir) + ":" + MergedRow(index).id;
     passwordJoinGeneration = generation.load(std::memory_order_relaxed);
@@ -1089,6 +1115,14 @@ bool Directory_Join(int source, int index)
 {
     if (!Directory_IsRow(source, index))
         return false;
+    // T5Jool: join the game that was shown and selected, not whatever sits at that place in the list now
+    index = ShownToMerged(index);
+    if (index < 0)
+    {
+        Com_PrintWarning(14, "Directory: the selected game is no longer listed\n");
+        Dvar_SetStringByName("ui_errorMessage", "That game is no longer available. Refresh the list and try again.");
+        return true;
+    }
     const Row &row = MergedRow(index);
     if (row.map.size() >= sizeof(cls.unrankedServers[0].mapName) ||
         row.gametype.size() >= sizeof(cls.unrankedServers[0].gameType))

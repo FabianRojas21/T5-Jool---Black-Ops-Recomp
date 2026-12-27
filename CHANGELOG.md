@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Online
+- **Join goes to the game you selected.** The server list could reorder itself while it was open (new games, LAN answers), and Join then took you to whatever game sat in that spot. If the game you picked has closed, you now get a message instead.
 - **The scoreboard shows how you're connected**: Direct, Relay, LAN or Host, in the corner where the server's address used to be.
 - **Settings > Online > Direct connections only**: join only when your phone can connect straight to the host, never through the relay (which adds ping).
 

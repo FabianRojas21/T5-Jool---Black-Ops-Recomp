@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixes
+- **Android: the on-screen keyboard opens for menu text fields**, such as the online server name and password.
 - **Android: no extra crash when the game closes on an error.** Error exits now leave the same way as a normal quit, so Android's text layout no longer aborts on a destroyed mutex.
 
 ## v0.24-alpha

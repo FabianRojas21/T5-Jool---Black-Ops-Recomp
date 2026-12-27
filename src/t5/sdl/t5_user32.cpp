@@ -1175,8 +1175,25 @@ HWND T5_MainWindow()
 
 // once a frame from Win_GetEvent (NX_PumpAppletMessages): every SDL event becomes a window message
 // for MainWndProc. True when the window was closed.
+#ifdef __ANDROID__
+extern int g_editingField;   // ui_shared.cpp: a menu text field is being edited
+#endif
+
 bool T5_PumpWindowMessages()
 {
+#ifdef __ANDROID__
+    // T5Jool: the on-screen keyboard while a menu text field is being edited (server name, password, ...).
+    // Text input stays off otherwise, so the keyboard doesn't cover the game.
+    static bool s_keyboard;
+    const bool want = g_editingField != 0;
+    if (want != s_keyboard) {
+        s_keyboard = want;
+        if (want)
+            SDL_StartTextInput();
+        else
+            SDL_StopTextInput();
+    }
+#endif
     MSG msg;
     while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT)

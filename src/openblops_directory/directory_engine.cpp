@@ -614,6 +614,15 @@ bool Directory_IsRow(int source, int index)
     return Directory_Source(source) && AnyClient() && index >= 0 && index < (int)MergedCount() &&
            index < cls.numunrankedservers;
 }
+// T5Jool: how this game reached its host, for the scoreboard: "Direct", "Relay", "LAN", "Host" or "".
+static const char *s_connectionVia = "";
+const char *Directory_ConnectionLabel()
+{
+    if (com_sv_running && com_sv_running->current.enabled)
+        return "Host";
+    return s_connectionVia;
+}
+
 const char *Directory_Status()
 {
     const std::string &status = AnyClient() ? shownStatus : lastStatus;
@@ -967,6 +976,7 @@ void Directory_Frame()
     for (auto &c : dirClients)
         if (c && c->TakeConnect(destination))
         {
+            s_connectionVia = c->ConnectViaRelay() ? "Relay" : "Direct";
             // Text is constructed only from validated numeric address components.
             Cbuf_AddText(0, va("set onlinegame 0; set systemlink 1; set xblive_basictraining 0; connect %s\n",
                                destination.Text().c_str()));
@@ -1107,6 +1117,7 @@ bool Directory_Join(int source, int index)
         // Same network: connect straight to the host, no directory or relay.
         const Endpoint to = lanGames[ref.row].address;
         Com_Printf(14, "Directory LAN: joining %s\n", to.Text().c_str());
+        s_connectionVia = "LAN";
         Cbuf_AddText(0, va("set onlinegame 0; set systemlink 1; set xblive_basictraining 0; connect %s\n",
                            to.Text().c_str()));
         return true;

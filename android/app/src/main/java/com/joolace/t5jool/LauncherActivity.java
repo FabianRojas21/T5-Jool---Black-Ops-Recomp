@@ -1393,6 +1393,10 @@ public class LauncherActivity extends Activity {
         section("PLAYER");
         textField("Player name", "Shown to the other players in co-op", mSettings.playerName, "Player", false,
             v -> mSettings.playerName = v.trim());
+        section("ONLINE");
+        toggle("Direct connections only", "Join online games only when your phone can connect straight to the host. "
+            + "Off: when it can't, the game goes through our relay server, which works almost always but adds ping. "
+            + "The scoreboard shows Direct, Relay or LAN", mSettings.directOnly, v -> mSettings.directOnly = v != 0);
         section("VIEW");
         slider("Field of view", "Wider view in game. At 65 the game's own setting is used", 65, 120, mSettings.fov, "\u00b0",
             v -> mSettings.fov = v);

@@ -22,6 +22,8 @@ class Client
     void SetHost(bool enabled, const Row &row, uint64_t now);
     void Stop();
     bool TakeConnect(Endpoint &);
+    // T5Jool: the connection being made goes through the relay (for the scoreboard label)
+    bool ConnectViaRelay() const { return phase == ConnectingRelay; }
     bool TakeDisconnect();
     const std::vector<Row> &Rows() const
     {

@@ -31,6 +31,7 @@ bool Directory_AcceptJoinPassword();
 bool Directory_HasPasswordPrompt();
 void Directory_CancelJoinPassword();
 const char *Directory_Status();
+const char *Directory_ConnectionLabel();   // T5Jool: "Direct", "Relay", "LAN", "Host" or ""
 #ifdef KISAK_NX
 // The updater popup (directory_update.cpp).
 void Directory_UpdateFrame();
@@ -118,6 +119,7 @@ inline const char *Directory_Status()
 {
     return "";
 }
+inline const char *Directory_ConnectionLabel() { return ""; }
 #endif
 
 #if defined(OPENBLOPS_NO_STEAM_AUTH) && defined(KISAK_SP)

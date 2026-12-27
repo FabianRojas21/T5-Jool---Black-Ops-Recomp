@@ -24,6 +24,7 @@
 #include <qcommon/common.h>
 #include <ui/ui_main.h>
 #endif
+#include <openblops_directory/directory_engine.h>
 
 const char *sbColumnNames[18] =
 {
@@ -1053,6 +1054,9 @@ void __cdecl CG_DrawBackdropServerInfo(int localClientNum, float alpha)
     // Retail drew the server's IP address next to its name. Never show a
     // player's address in game (hosts here are players' own consoles and PCs).
     serverIP = "";
+    // T5Jool: instead, how this game is connected (Direct, Relay, LAN or Host), for ping reports.
+    if ( !Com_IsMenuLevel(nullptr) )
+        serverIP = Directory_ConnectionLabel();
     fontScale = 0.2f;
     scrPlace = &scrPlaceView[localClientNum];
     do

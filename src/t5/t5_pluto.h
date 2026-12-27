@@ -58,6 +58,8 @@ const char *T5_Pluto_FunctionAt(const char *pos);
 const char *T5_Pluto_CanonicalName(unsigned int canonical);
 // A script field name's canonical number (from the names kept when the server scripts finished loading)
 unsigned int T5_Pluto_Canonical(const char *name);
+// Jool Menu aim lock: turns the player's view onto the AI enemy nearest the crosshair while aiming (SP)
+void T5_AimLock_Frame(int clientNum);
 // Keeps the server scripts' canonical field names before the engine frees their strings
 void T5_Pluto_SnapshotCanonicals(int inst);
 

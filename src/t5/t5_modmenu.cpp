@@ -65,6 +65,8 @@ bool s_open;
 Page s_page = MAIN;
 int s_cursor, s_giveFirst;
 bool s_infiniteAmmo;
+// T5Jool: aim lock (Campaign and Zombies only: it turns onto AI enemies, never onto players)
+bool s_aimLock;
 int s_speedStep, s_timeStep, s_gravityStep;
 bool s_havePos;
 float s_pos[3], s_ang[3];
@@ -84,7 +86,7 @@ const int kGravity[] = { 800, 400, 200 };
 enum Id
 {
     GO_PLAYER = 1, GO_WEAPONS, GO_GAME, GO_VIEW, CLOSE, BACK,
-    GOD, DEMIGOD, AMMO_INF, NOTARGET, NOCLIP, UFO, SPEED, HEAL, POINTS, POINTS_MAX,
+    GOD, DEMIGOD, AMMO_INF, AIM_LOCK, NOTARGET, NOCLIP, UFO, SPEED, HEAL, POINTS, POINTS_MAX,
     REFILL, PAP, GOLD, GO_GIVE, TAKE, GIVE_PREV, GIVE_NEXT,
     KILL_ALL, FREEZE_AI, NO_SPAWN, TIMESCALE, GRAVITY,
     THIRD, SAVE_POS, LOAD_POS, CAPTURE,
@@ -279,6 +281,9 @@ void Build(gentity_s *ent)
         add("God mode", OnOff(ent->flags & 1), GOD);
         add("Demi-god (take damage, never die)", OnOff(ent->flags & 2), DEMIGOD);
         add("Infinite ammo", OnOff(s_infiniteAmmo), AMMO_INF);
+#ifdef KISAK_SP
+        add("Aim lock (while aiming, AI only)", OnOff(s_aimLock), AIM_LOCK);
+#endif
         add("No target (enemies ignore you)", OnOff(ent->flags & 4), NOTARGET);
         add("Noclip (fly through walls)", OnOff(ent->client->flags & 1), NOCLIP);
         add("UFO (fly)", OnOff(ent->client->flags & 2), UFO);
@@ -464,6 +469,7 @@ void Activate(gentity_s *ent, int id, int dir)
     case NOCLIP: ent->client->flags ^= 1; return;
     case UFO: ent->client->flags ^= 2; return;
     case AMMO_INF: s_infiniteAmmo = !s_infiniteAmmo; return;
+    case AIM_LOCK: s_aimLock = !s_aimLock; return;
     case SPEED:
         s_speedStep = (s_speedStep + (dir < 0 ? 2 : 1)) % 3;
         Dvar_SetIntByName("g_speed", kSpeeds[s_speedStep]);
@@ -896,6 +902,11 @@ void T5_ModMenu_ScriptsLoaded()
 // Server frame (G_RunFrame): run what the menu asked for.
 void T5_ModMenu_ServerFrame()
 {
+#ifdef KISAK_SP
+    if (s_aimLock)
+        if (gentity_s *self = HostPlayer())
+            T5_AimLock_Frame((int)(self - g_entities));
+#endif
     if (Com_IsZombieMap(Dvar_GetString("mapname")))
         T5_ZmBot_ServerFrame(s_respawnFunc);
     {

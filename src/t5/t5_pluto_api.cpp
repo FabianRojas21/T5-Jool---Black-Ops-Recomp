@@ -2246,6 +2246,36 @@ void NativeBotCmd(int clientNum, usercmd_s *cmd, gclient_s *client)
         }
     }
 }
+
+// Jool Menu aim lock: the enemy nearest the crosshair, within 25 degrees and 2500 units, in sight and in reach
+// of a bullet. Enemies are AI only (zombies, enemy soldiers): never players, never friendly AI.
+int AimLockTarget(int self, const float *eye, const float *viewAngles)
+{
+    int best = -1;
+    float bestOff = 25.0f;
+    for (int i = 0; i < level.num_entities; ++i) {
+        const gentity_s *e = &g_entities[i];
+        if (!IsZombie(e) || (e->sentient && e->sentient->eTeam == TEAM_ALLIES))
+            continue;
+        if (Dist3D(eye, e->r.currentOrigin) > 2500.0f)
+            continue;
+        float p[3], dir[3], ang[3];
+        ZombieAimPoint(e, p);
+        p[2] += e->r.maxs[2] > 8.0f ? e->r.maxs[2] * 0.18f : 10.0f;   // the head rather than the chest
+        dir[0] = p[0] - eye[0]; dir[1] = p[1] - eye[1]; dir[2] = p[2] - eye[2];
+        vectoangles(dir, ang);
+        const float dy = std::fabs(AngleNormalize180(ang[1] - viewAngles[1]));
+        const float dp = std::fabs(AngleNormalize180(ang[0] - viewAngles[0]));
+        const float off = std::sqrt(dy * dy + dp * dp);
+        if (off >= bestOff)
+            continue;
+        if (!ClearLine(eye, p, self, i) || !ClearShot(eye, p, self, i))
+            continue;
+        bestOff = off;
+        best = i;
+    }
+    return best;
+}
 }  // namespace
 
 // Jool Menu: add one bot, take the last one away, count them
@@ -2631,4 +2661,35 @@ unsigned int T5_Pluto_Canonical(const char *name)
 const char *T5_Pluto_CanonicalName(unsigned int canonical)
 {
     return CanonicalName(canonical);
+}
+
+// Jool Menu aim lock (SP only: Campaign and Zombies, against AI). While the player aims down the sights the
+// view turns onto the enemy nearest the crosshair, quickly but not in one jump.
+void T5_AimLock_Frame(int clientNum)
+{
+    if (!IsPlayingPlayer(clientNum))
+        return;
+    gentity_s *ent = &g_entities[clientNum];
+    playerState_s *ps = &ent->client->ps;
+    if (ps->fWeaponPosFrac < 0.5f)
+        return;   // only while aiming down the sights
+    static int s_target = -1, s_scanAt;
+    float eye[3];
+    BotEye(ent->client, eye);
+    const int now = svs.time;
+    if (now >= s_scanAt || s_target < 0 || !IsZombie(&g_entities[s_target])) {
+        s_scanAt = now + 100;
+        s_target = AimLockTarget(clientNum, eye, ps->viewangles);
+    }
+    if (s_target < 0)
+        return;
+    float p[3], dir[3], want[3];
+    ZombieAimPoint(&g_entities[s_target], p);
+    p[2] += g_entities[s_target].r.maxs[2] > 8.0f ? g_entities[s_target].r.maxs[2] * 0.18f : 10.0f;
+    dir[0] = p[0] - eye[0]; dir[1] = p[1] - eye[1]; dir[2] = p[2] - eye[2];
+    vectoangles(dir, want);
+    float ang[3] = { ps->viewangles[0], ps->viewangles[1], ps->viewangles[2] };
+    for (int k = 0; k < 2; ++k)
+        ang[k] += AngleNormalize180(want[k] - ang[k]) * 0.5f;   // half the way each server frame
+    SetClientViewAngle(ent, ang);
 }

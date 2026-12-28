@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.25-alpha
+*December 2026*
+
+> **Online fixes**: Join now takes you to the game you picked, the scoreboard shows if you're on a **Direct** or **Relay** connection, and there's a **Direct connections only** option. The **keyboard opens** for the server name and password. **Converted mods' custom maps** can be hosted. In the Jool Menu, **aim lock** and **see enemies through walls** for Campaign and Zombies (AI only). Plus more crash fixes.
 
 ### Jool Menu
 - **Aim lock** (Player page, Campaign and Zombies only): while you aim down the sights, the view turns onto the enemy nearest the crosshair. It only targets AI, never other players.

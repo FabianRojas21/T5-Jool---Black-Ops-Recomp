@@ -7,7 +7,7 @@
 A native 64-bit port of Black Ops (Campaign, Zombies and Multiplayer) for Linux and Android</p>
 
 <p align="center">
-  <a href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/releases"><img src="https://img.shields.io/badge/download-v0.24--alpha-e2242a?style=for-the-badge" alt="Download"></a>
+  <a href="https://github.com/Joolace/T5-Jool---Black-Ops-Recomp/releases"><img src="https://img.shields.io/badge/download-v0.25--alpha-e2242a?style=for-the-badge" alt="Download"></a>
   <a href="https://discord.gg/rcMeKZcShx"><img src="https://img.shields.io/badge/discord-join-5865F2?style=for-the-badge" alt="Discord"></a>
   <a href="https://joolace.github.io/T5Jool/"><img src="https://img.shields.io/badge/website-visit-111114?style=for-the-badge" alt="Website"></a>
 </p>
@@ -134,11 +134,13 @@ Loose `.gsc` scripts load with every level, as on Plutonium T5. Put them in the 
 
 ## What's new
 
-See the full [CHANGELOG](CHANGELOG.md). Highlights of **v0.24-alpha**:
-- **T5Jool's own Zombies bots** (experimental): up to three, from Jool Menu > Zombies, no script needed
-- **Performance back to 0.21** on Low settings and weak phones
-- **Android 17** support, no more opening scene at every death in the Campaign
-- Co-op points kept after bleeding out, grenades up to 4, mouse sensitivity and hold to aim, many crash fixes
+See the full [CHANGELOG](CHANGELOG.md). Highlights of **v0.25-alpha**:
+- **Online**: Join goes to the game you picked, Direct/Relay shown on the scoreboard, Direct connections only option
+- **Keyboard** for the server name and password, custom maps of converted mods can be hosted
+- **Jool Menu**: aim lock and see enemies through walls (Campaign and Zombies, AI only)
+- More crash fixes (feet placement, glass, closing on an error)
+
+**v0.24-alpha**: T5Jool's own Zombies bots (experimental), 0.21 performance on Low, Android 17, co-op points kept after bleeding out.
 
 **v0.23-alpha**: Plutonium script functions, faster native Vulkan, no OpenGL ES round-start stutter.
 
@@ -247,6 +249,7 @@ In the launcher use **Report a bug** (home screen) or Settings > Help and about 
 - [x] Plutonium-style scripts, sturdier mods, checkpoint reload, shadow, rain and flashlight fixes (v0.22)
 - [x] Plutonium script functions, faster native Vulkan, no OpenGL ES round-start stutter (v0.23)
 - [x] Native Zombies bots (experimental), 0.21 performance on Low, Android 17, many crash fixes (v0.24)
+- [x] Online join and connection fixes, keyboard for text fields, aim lock and wallhack against AI (v0.25)
 - [ ] Textures converted for OpenGL ES (faster big maps on weak GPUs)
 - [ ] v0.8 features on the new engine: solo saves, Zombies co-op online
 

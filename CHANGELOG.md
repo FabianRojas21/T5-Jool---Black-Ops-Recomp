@@ -7,11 +7,13 @@
 - **See enemies through walls** (same page, Campaign and Zombies only): a box around each AI enemy, red behind a wall and yellow in sight.
 
 ### Online
+- **Hosting a custom map from a converted mod** (`.kbz` files, like Minecraft Tower): its maps now show up under Custom map.
 - **Join goes to the game you selected.** The server list could reorder itself while it was open (new games, LAN answers), and Join then took you to whatever game sat in that spot. If the game you picked has closed, you now get a message instead.
 - **The scoreboard shows how you're connected**: Direct, Relay, LAN or Host, in the corner where the server's address used to be.
 - **Settings > Online > Direct connections only**: join only when your phone can connect straight to the host, never through the relay (which adds ping).
 
 ### Fixes
+- **Another feet-placement (IK) crash fixed**, seen on a mod map.
 - **Fewer crashes after broken physics or glass**: two checks failing at the same moment on different threads no longer stop the game (seen in Campaign after a window shattered).
 - **Android: menu text fields open a box with your keyboard**, such as the online server name and password.
 - **Android: no extra crash when the game closes on an error.** Error exits now leave the same way as a normal quit, so Android's text layout no longer aborts on a destroyed mutex.

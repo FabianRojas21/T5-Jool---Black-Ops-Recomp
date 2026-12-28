@@ -1336,7 +1336,8 @@ bool __cdecl IKImport_TraceBox(
 
     // T5Jool: no clip map for this IK system (crash in trace_sphere_vs_env at a small address, Kirin 710,
     // 0.23): no hit, the foot stays where the animation puts it
-    if ( !ikState->localIkSystem || !ikState->localIkSystem->localClipMap )
+    // 0.24 still crashed at 0x11c (Honor ALI-NX1, a mod map): the pointer was set but tiny, not a real clip map.
+    if ( (uintptr_t)ikState->localIkSystem < 0x10000 || (uintptr_t)ikState->localIkSystem->localClipMap < 0x10000 )
     {
         tracePos[0] = endPos[0]; tracePos[1] = endPos[1]; tracePos[2] = endPos[2];
         outNormal[0] = 0.0f; outNormal[1] = 0.0f; outNormal[2] = 1.0f;

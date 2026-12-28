@@ -391,8 +391,11 @@ std::list<std::string> customNames;   // item names must outlive va()'s rotating
 bool IsMapZone(std::string name)
 {
     for (auto &c : name) c = char(std::tolower((unsigned char)c));
-    if (name.size() < 4 || name.compare(name.size() - 3, 3, ".ff")) return false;
-    name.resize(name.size() - 3);
+    // T5Jool: .kbz too, the packed zones our converter makes (mod.kbz, zombie_tower.kbz)
+    const size_t ext = name.size() >= 4 && !name.compare(name.size() - 3, 3, ".ff") ? 3
+                     : name.size() >= 5 && !name.compare(name.size() - 4, 4, ".kbz") ? 4 : 0;
+    if (!ext) return false;
+    name.resize(name.size() - ext);
     if (name == "mod" || !name.compare(0, 3, "mp_") || !name.compare(0, 3, "en_") || name.find(' ') != std::string::npos)
         return false;
     for (const char *suffix : {"_load", "_patch", "_override"})
@@ -421,9 +424,16 @@ void ScanCustomMaps()
         std::vector<std::string> maps;
         while (dirent *f = readdir(files))
         {
-            if (!I_stricmp(f->d_name, "mod.ff")) hasMod = true;
+            if (!I_stricmp(f->d_name, "mod.ff") || !I_stricmp(f->d_name, "mod.kbz")) hasMod = true;
             else if (IsMapZone(f->d_name))
-                maps.emplace_back(std::string(f->d_name, std::strlen(f->d_name) - 3));
+            {
+                const std::string file = f->d_name;
+                std::string map = file.substr(0, file.rfind('.'));
+                // one entry per map when both its .ff and its .kbz are there
+                bool seen = false;
+                for (auto &m : maps) if (!I_stricmp(m.c_str(), map.c_str())) seen = true;
+                if (!seen) maps.push_back(map);
+            }
         }
         closedir(files);
         if (!hasMod) continue;
